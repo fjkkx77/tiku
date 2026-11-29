@@ -292,8 +292,7 @@ async function browserChecks(){
         assert.equal(await ev('document.querySelector("#tutorLog").textContent'),"");
         assert.ok(await ev('document.querySelector("#tutorPanel").hidden && document.querySelector("#tutorToggle").getAttribute("aria-expanded")==="false"'));
         await ev('document.querySelector("#prevBtn").click()');
-        assert.ok(await ev('document.querySelector("#tutorPanel").hidden'));
-        await ev('document.querySelector("#tutorToggle").click()');
+        assert.ok(await ev('!document.querySelector("#tutorPanel").hidden'));
         await until('document.querySelectorAll("#tutorLog a").length===2');
         await ev('document.querySelector("#tutorWeb").checked=true; document.querySelector("#tutorAsk").value="今日AI大事"; document.querySelector("#tutorSend").click()');
         await until('document.querySelectorAll(".tutor-citation").length===2');
@@ -306,7 +305,7 @@ async function browserChecks(){
         await ev('document.querySelector("details.tutor-sources summary").click()');
         assert.ok(await ev('document.querySelector("details.tutor-sources").open && document.querySelector("#tutorLog").innerText.includes("繁體新聞標題")'));
         assert.ok(await ev('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#tutorPanel").scrollWidth<=document.querySelector("#tutorPanel").clientWidth+1'));
-        await ev('document.querySelector("#nextBtn").click(); document.querySelector("#prevBtn").click(); document.querySelector("#tutorToggle").click()');
+        await ev('document.querySelector("#nextBtn").click(); document.querySelector("#prevBtn").click()');
         await until('document.querySelectorAll(".tutor-citation").length===2 && !document.querySelector("details.tutor-sources").open');
         await ev('document.querySelector("#tutorExplain").click();document.querySelector("#tutorStop").click()');
         await until('document.querySelector("#tutorStatus").textContent.includes("已停止")');
@@ -338,8 +337,7 @@ async function browserChecks(){
           await ev('document.querySelector("#nextBtn").click();document.querySelector("#tutorToggle").click();document.querySelector("#tutorHint").click()');
           await until('document.querySelector("#tutorRounds").textContent==="1 轮"');
           await ev('document.querySelector("#prevBtn").click()');
-          assert.ok(await ev('document.querySelector("#tutorPanel").hidden'));
-          await ev('document.querySelector("#tutorToggle").click()');
+          assert.ok(await ev('!document.querySelector("#tutorPanel").hidden'));
           assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"5 轮");
           await ev('document.querySelector("#tutorAsk").value="模拟生成时清空";document.querySelector("#tutorSend").click()');
           await until('!document.querySelector("#tutorStop").hidden && document.querySelector("#tutorLog .tutor-assistant:last-child").textContent.includes("本题解析")');
@@ -350,15 +348,21 @@ async function browserChecks(){
           assert.ok(await ev('document.querySelector("#tutorClear").disabled'));
           await ev('document.querySelector("#nextBtn").click()');
           assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"1 轮");
+          assert.ok(await ev('!document.querySelector("#tutorPanel").hidden'));
+          await ev('document.querySelector("#tutorClose").click()');
           await ev('document.querySelector("#prevBtn").click()');
           assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"0 轮");
           assert.equal(await ev('document.querySelector("#tutorLog").childElementCount'),0);
+          await ev('document.querySelector("#nextBtn").click()');
+          assert.ok(await ev('document.querySelector("#tutorPanel").hidden'));
+          assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"1 轮");
         }
         if(width===430){
           const callsBefore = observed.length, scopeBefore = observed.at(-1).scope;
           assert.equal(scopeBefore.type,"device");
+          await ev(`Object.keys(sessionStorage).filter(key=>key.startsWith("tutor-v1/") && key.endsWith("/panels")).forEach(key=>sessionStorage.removeItem(key))`);
           await c.goto(url);
-          await ev('document.querySelector("#startBtn").click();document.querySelector("#tutorToggle").click()');
+          await ev('document.querySelector("#startBtn").click()');
           assert.ok(await ev('!document.querySelector("#tutorPanel").hidden && !document.querySelector("#tutorUnlockOpen")'));
           await ev('document.querySelector("#tutorHint").click()');
           await until('document.querySelector("#tutorStop").hidden && !document.querySelector("#tutorUnlock").open');

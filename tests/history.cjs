@@ -36,7 +36,7 @@ async function runHistory(BASE, ok) {
         await press('#markGoDunno');
         assert.equal(await c.ev('__quiz.session.queue.length'), 1);
       });
-      await check('切题收起助教，同题重画保持打开，总览跳题同样收起', async () => {
+      await check('新题助教收起，回看恢复各题的展开或收起状态', async () => {
         await c.goto(BASE + 'computer-graphics/');
         await press('#startBtn');
         await press('#tutorToggle');
@@ -44,12 +44,51 @@ async function runHistory(BASE, ok) {
         assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false);
         await press('#nextBtn');
         assert.equal(await c.ev('document.querySelector("#tutorToggle").getAttribute("aria-expanded")'), 'false');
+        await press('#prevBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false);
+        await press('#tutorClose');
+        await press('#nextBtn');
         await press('#tutorToggle');
+        await press('#prevBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true);
+        await press('#nextBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false);
         await press('#overviewLink');
         await sleep(350);
         await press('#ovContent [data-idx="3"]');
         assert.equal(await c.ev('__quiz.session.idx'), 3, '题目总览应跳到第 4 题');
         assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '从总览切题也应收起');
+        await c.goto(BASE + 'computer-graphics/');
+        await press('#startBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true);
+        await press('#nextBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false, '只有打开过的题，刷新后也应恢复展开');
+      });
+      if (width === 1280) await check('电脑端最后一空回车只交卷，方向键仍可翻题', async () => {
+        await c.send('Emulation.setTouchEmulationEnabled', {enabled:false});
+        await c.goto(BASE + 'os/');
+        await c.ev(`(() => {
+          const q = QUESTIONS.find(item => item.text?.includes("操作系统的特征是"));
+          __quiz.startQuiz([q, QUESTIONS.find(item=>item.id!==q.id && item.type===q.type)], "回车验收", false);
+          const inputs = [...document.querySelectorAll("#qText .blank-input")];
+          q.ans.forEach((answer,i)=>inputs[i].value=answer.split("|")[0]);
+          inputs[0].focus();
+        })()`);
+        const enter = {key:'Enter',code:'Enter',windowsVirtualKeyCode:13};
+        await c.send('Input.dispatchKeyEvent', {type:'keyDown',...enter});
+        await c.send('Input.dispatchKeyEvent', {type:'keyUp',...enter});
+        assert.ok(await c.ev('document.activeElement === document.querySelectorAll("#qText .blank-input")[1] && !__quiz.session.answers[0]'));
+        await c.ev('[...document.querySelectorAll("#qText .blank-input")].at(-1).focus()');
+        await c.send('Input.dispatchKeyEvent', {type:'keyDown',...enter});
+        assert.deepEqual(await c.ev('[__quiz.session.idx,!!__quiz.session.answers[0],document.querySelector("#answerBox").classList.contains("show")]'), [0,true,true]);
+        await c.send('Input.dispatchKeyEvent', {type:'keyDown',autoRepeat:true,...enter});
+        await c.send('Input.dispatchKeyEvent', {type:'keyUp',...enter});
+        await c.send('Input.dispatchKeyEvent', {type:'keyDown',...enter});
+        await c.send('Input.dispatchKeyEvent', {type:'keyUp',...enter});
+        assert.equal(await c.ev('__quiz.session.idx'), 0);
+        await c.send('Input.dispatchKeyEvent', {type:'keyDown',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+        await c.send('Input.dispatchKeyEvent', {type:'keyUp',key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39});
+        assert.equal(await c.ev('__quiz.session.idx'), 1);
       });
       await check('练习后查看各结果、续答更新、重载保留，旧记录只有统计', async () => {
         await c.goto(BASE + 'computer-graphics/');

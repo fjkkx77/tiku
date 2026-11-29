@@ -1191,6 +1191,7 @@ const tutorAssets = new URL(".", document.currentScript.src);
 const tutorStamp = new URL(document.currentScript.src).search;
 const tutorWide = matchMedia("(min-width: 68rem) and (hover: hover) and (pointer: fine)");
 var tutorState, tutorRenderer, tutorRendererReady, tutorUnlockRequest, tutorAfterUnlock, tutorUnlockFocus, tutorDeviceId;
+const tutorPanelPreferences = new Map();
 
 function loadTutorRenderer(){
   return tutorRenderer ??= Promise.all(["marked", "purify", "katex", "highlight", "tutor-render"].map(name => new Promise(resolve => {
@@ -1245,6 +1246,18 @@ function setTutorPanel(open, restoreFocus = false){
   loadTutorRenderer();
 }
 
+function saveTutorPanelPreference(state, open){
+  const preferences = tutorPanelPreferences.get(state.key) || {};
+  preferences[state.questionId] = open;
+  tutorPanelPreferences.set(state.key, preferences);
+  try { sessionStorage.setItem(state.key + "/panels", JSON.stringify(preferences)); } catch {}
+}
+
+function setQuestionTutorPanel(open, restoreFocus = false){
+  if(tutorState) saveTutorPanelPreference(tutorState, open);
+  setTutorPanel(open, restoreFocus);
+}
+
 function placeTutor(){
   const panel = $("tutorPanel");
   const target = $(tutorWide.matches ? "tutorDock" : "tutorInline");
@@ -1293,8 +1306,8 @@ function setupTutor(){
   });
   resize.observe(topbar);
   resize.observe(progress);
-  $("tutorToggle").onclick = () => setTutorPanel($("tutorPanel").hidden);
-  $("tutorClose").onclick = () => setTutorPanel(false, true);
+  $("tutorToggle").onclick = () => setQuestionTutorPanel($("tutorPanel").hidden);
+  $("tutorClose").onclick = () => setQuestionTutorPanel(false, true);
   $("tutorUnlockCancel").onclick = () => dialog.close();
   window.visualViewport?.addEventListener("resize", fitTutorUnlock);
   window.visualViewport?.addEventListener("scroll", fitTutorUnlock);
@@ -1404,9 +1417,18 @@ function mountTutor(q){
   let history = [];
   try { history = JSON.parse(sessionStorage.getItem(key) || "[]"); } catch {}
   if(!Array.isArray(history)) history = [];
+  if(!tutorPanelPreferences.has(key)){
+    let preferences;
+    try { preferences = JSON.parse(sessionStorage.getItem(key + "/panels")); } catch {}
+    tutorPanelPreferences.set(key, preferences && typeof preferences==="object" && !Array.isArray(preferences) ? preferences : null);
+  }
+  const preferences = tutorPanelPreferences.get(key);
+  const open = preferences ? preferences[q.id]===true : history.length>0;
   const savedRounds = history.at(-1)?.roundNumber;
   let rounds = Math.max(Math.floor(history.length / 2), Number.isSafeInteger(savedRounds) ? savedRounds : 0);
-  const state = tutorState = {practice:session, index:session.idx, history, request:null, retry:null};
+  const state = tutorState = {practice:session, index:session.idx, key, questionId:q.id, history, request:null, retry:null};
+  // 上一版保存了对话但没有面板状态。有旧对话时，首次打开本题即恢复展开。
+  if(!preferences && open) saveTutorPanelPreference(state, true);
   const log = $("tutorLog"), status = $("tutorStatus");
   const askInput = $("tutorAsk"), webInput = $("tutorWeb"), clearButton = $("tutorClear");
   log.replaceChildren();
@@ -1604,6 +1626,7 @@ function mountTutor(q){
   $("tutorHint").onclick = () => send("给我一个思路提示，先不要透露答案。", "hint");
   $("tutorExplain").onclick = () => send("请结合我的作答讲解本题。", "explain");
   $("tutorPitfalls").onclick = () => send("请帮我总结这道题的易错点和下次做题的检查方法。", "pitfalls");
+  if(open) setTutorPanel(true);
 }
 function renderQuestion(){
   mountTutor(currentQ());
@@ -1666,7 +1689,7 @@ function renderQuestion(){
           if(e.key!=="Enter" || e.isComposing || e.keyCode===229) return;   // 中文输入法按回车是在选字，不是要提交
           if(inp.tagName==="TEXTAREA" && !(e.ctrlKey||e.metaKey)) return;    // 翻译框里回车是换行；Ctrl/⌘+回车才提交
           e.preventDefault();
-          enter();
+          if(!e.repeat) enter();
         });
         // 横线空里的换行：安卓键盘的回车 keydown 是 229 拦不到，要在这里拦，当成回车（跳下一空/交卷）
         if(inp.tagName==="SPAN") inp.addEventListener("beforeinput", e=>{
@@ -2144,8 +2167,10 @@ $("clearHistoryBtn").onclick = async ()=>{
   if(await showConfirm("确定清空所有练习记录吗？每个" + CFG.catWord + "「刷完几遍」也会一起清零。此操作不可恢复。")){ historyList = []; saveJSON(LS_HISTORY, historyList); if(PASSES) PASSES.clear(CFG.prefix); renderHistory(); }
 };
 
-/* ===================== 键盘快捷键（电脑上用）：A-D/1-4 选项，回车提交/下一题，←→ 切题，Esc 关总览 ===================== */
+/* ===================== 键盘快捷键（电脑上用）：A-D/1-4 选项，回车提交，←→ 切题，Esc 关总览 ===================== */
 document.addEventListener("keydown", e=>{
+  // 最后一空的处理器提交后会把空设成不可编辑。同一个回车已经处理，不能再按页面快捷键处理。
+  if(e.defaultPrevented) return;
   if(e.target.closest?.("#tutorPanel, #tutorUnlock, #tutorToggle")) return;
   // 弹窗开着：Esc = 取消，回车 = 确定；别的键一律不往下传（以前回车会再点一次弹窗背后的那个按钮）
   if(hasShow("confirmBackdrop")){
@@ -2170,7 +2195,11 @@ document.addEventListener("keydown", e=>{
     const L = /^[1-9]$/.test(k) ? letters[+k-1] : (letters.includes(k) ? k : null);
     if(L){ pickOption(L); e.preventDefault(); return; }
   }
-  if(k==="Enter"){ if(!answered && !recite) submitAnswer(); else $("nextBtn").click(); e.preventDefault(); }
+  if(k==="Enter"){
+    if(!answered && !recite) submitAnswer();
+    else if(recite || q.type!=="blank") $("nextBtn").click();
+    e.preventDefault();
+  }
   else if(k==="ArrowRight"){ $("nextBtn").click(); e.preventDefault(); }
   else if(k==="ArrowLeft"){ $("prevBtn").click(); e.preventDefault(); }
 });
