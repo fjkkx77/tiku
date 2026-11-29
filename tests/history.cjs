@@ -68,16 +68,22 @@ async function runHistory(BASE, ok) {
         await c.ev('__quiz.pickOption(__quiz.session.queue[2].correct); __quiz.submitAnswer()');
         await press('#quitQuizBtn');
         await press('#confirmOkBtn');
+        const originalQuestion = await c.ev('__quiz.session.queue[1].id');
         await c.goto(BASE + 'computer-graphics/');
         await press('nav [data-screen="history"]');
         assert.equal(await c.ev('document.querySelectorAll("#historyList button").length'), 2);
         await press('#historyList button');
         assert.match(await c.ev('document.querySelector("#historyDetailStats").textContent'), /3已答.*93未答/s);
-        await press('#historyFilters [data-filter="wrong"]');
+        const summary = type => `#historyDetailStats button[data-filter="${type}"]`;
+        assert.ok(await c.ev(`[...document.querySelectorAll('#historyDetailStats button')].length===3 &&
+          [...document.querySelectorAll('#historyDetailStats button')].every(button=>button.getBoundingClientRect().height>=44)`), '三项统计要有足够大的点击入口');
+        await press(summary('wrong'));
         assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /第 2 题.*答错.*你的答案.*正确答案/s);
-        await press('#historyFilters [data-filter="correct"]');
+        assert.equal(await c.ev('document.activeElement.dataset.filter'), 'wrong');
+        assert.ok(await c.ev('document.querySelector("#historyDetailActions").getBoundingClientRect().top >= document.querySelector(".topbar").getBoundingClientRect().bottom - 1'), '跳转后筛选入口应位于吸顶栏下方');
+        await press(summary('correct'));
         assert.equal(await c.ev('document.querySelectorAll("#historyQuestions .review-item").length'), 2);
-        await press('#historyFilters [data-filter="unanswered"]');
+        await press(summary('unanswered'));
         assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /第 4 题.*未答/s);
         await press('#historyMore');
         assert.equal(await c.ev('document.querySelectorAll("#historyQuestions .review-item").length'), 60);
@@ -92,6 +98,21 @@ async function runHistory(BASE, ok) {
         assert.match(await c.ev('document.querySelector("#historyDetailStats").textContent'), /94已答.*2未答/s);
         assert.match(await c.ev('document.querySelector("#historyLegacy").textContent'), /未保存逐题/);
         assert.equal(await c.ev('document.querySelector("#historyFilters").hidden'), true);
+        assert.equal(await c.ev('document.querySelectorAll("#historyDetailStats button").length'), 0);
+        assert.equal(await c.ev('document.querySelector("#historyPractice").hidden'), true);
+        await press('#historyBackBtn');
+        await press('#historyList button');
+        const original = await c.ev('__quiz.history[0]');
+        await press(summary('wrong'));
+        await press('#historyPractice');
+        assert.deepEqual(await c.ev('__quiz.session.queue.map(q=>q.id)'), [originalQuestion]);
+        assert.deepEqual(await c.ev('__quiz.session.answers'), [null]);
+        assert.equal(await c.ev('document.querySelector("#screen-quiz").classList.contains("active")'), true);
+        await c.ev('__quiz.pickOption(__quiz.session.queue[0].correct); __quiz.submitAnswer()');
+        await press('#quitQuizBtn');
+        await press('#confirmOkBtn');
+        assert.equal(await c.ev('__quiz.history.length'), 3);
+        assert.deepEqual(await c.ev(`__quiz.history.find(row=>row.date===${original.date})`), original);
         assert.deepEqual(c.errors, []);
       });
       if (width === 390) await check('填空原文可备份恢复，题干变化时保留原作答', async () => {
@@ -115,6 +136,8 @@ async function runHistory(BASE, ok) {
         await press('nav [data-screen="history"]');
         await press('#historyList button');
         assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /题库已更新.*原作答/s);
+        await press('#historyDetailStats button[data-filter="wrong"]');
+        assert.equal(await c.ev('document.querySelector("#historyPractice").hidden'), true);
         assert.deepEqual(c.errors, []);
       });
     } finally { c.close(); }

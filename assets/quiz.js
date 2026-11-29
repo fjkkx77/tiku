@@ -276,11 +276,14 @@ document.body.insertAdjacentHTML("afterbegin", `
       </div>
       <div class="card">
         <p id="historyLegacy" hidden>这条旧记录未保存逐题作答，可查看上面的练习统计。</p>
-        <div id="historyFilters" class="history-filters" role="group" aria-label="筛选题目">
-          <button type="button" data-filter="all">全部</button>
-          <button type="button" data-filter="wrong">答错</button>
-          <button type="button" data-filter="correct">答对</button>
-          <button type="button" data-filter="unanswered">未答</button>
+        <div id="historyDetailActions" class="history-detail-actions" hidden>
+          <div id="historyFilters" class="history-filters" role="group" aria-label="筛选题目">
+            <button type="button" data-filter="all">全部</button>
+            <button type="button" data-filter="wrong">答错</button>
+            <button type="button" data-filter="correct">答对</button>
+            <button type="button" data-filter="unanswered">未答</button>
+          </div>
+          <button type="button" class="btn" id="historyPractice" hidden>练这组题</button>
         </div>
         <div id="historyQuestions"></div>
         <button type="button" class="btn secondary" id="historyMore" hidden>显示更多</button>
@@ -2021,6 +2024,7 @@ function historyStats(h){
 }
 let openedHistoryDate, historyFilter = "all", historyVisible = 30, historyQuestionsByKey;
 let historyListScroll = 0;
+const historyResultLabels = {correct:"答对",wrong:"答错",unanswered:"未答"};
 function renderHistory(){
   const list = $("historyList");
   if(!historyList.length){ list.innerHTML = `<div class="empty">还没有练习记录，快去开始第一次练习吧～</div>`; return; }
@@ -2037,39 +2041,57 @@ function renderHistoryDetail(){
   const h = historyList.find(entry=>entry.date===openedHistoryDate);
   if(!h){ showHistoryList(); return; }
   const s = historyStats(h);
-  $("historyDetailTitle").textContent = h.scope || "练习详情";
-  $("historyDetailDate").textContent = new Date(num(h.date)).toLocaleString("zh-CN",{hour12:false});
-  $("historyDetailStats").innerHTML = [[s.total,"总题数"],[s.answered,"已答"],[s.unanswered,"未答"],
-    [s.correct,"答对","var(--green)"],[s.wrong,"答错","var(--red)"],[s.rate,"正确率"],[s.time,"用时"]]
-    .map(([value,label,color])=>`<div><b${color ? ` style="color:${color}"` : ""}>${value}</b><span>${label}</span></div>`).join("");
   const refs = typeof h.detail?.refs==="string" ? h.detail.refs.split(".") : [];
   const detail = refs.length && refs.length===s.total && Array.isArray(h.detail.answers) && h.detail.answers.length===refs.length;
+  $("historyDetailTitle").textContent = h.scope || "练习详情";
+  $("historyDetailDate").textContent = new Date(num(h.date)).toLocaleString("zh-CN",{hour12:false});
+  $("historyDetailStats").innerHTML = [[s.total,"总题数"],[s.answered,"已答"],[s.unanswered,"未答",null,"unanswered"],
+    [s.correct,"答对","var(--green)","correct"],[s.wrong,"答错","var(--red)","wrong"],[s.rate,"正确率"],[s.time,"用时"]]
+    .map(([value,label,color,filter])=>{
+      const content = `<b${color ? ` style="color:${color}"` : ""}>${value}</b><span>${label}</span>`;
+      if(!detail || !filter || value<=0) return `<div>${content}</div>`;
+      return `<button type="button" class="history-stat" data-filter="${filter}" aria-label="查看 ${value} 道${label}的题" aria-controls="historyQuestions" aria-pressed="${historyFilter===filter}">${content}</button>`;
+    }).join("");
   $("historyLegacy").hidden = !!detail;
+  $("historyDetailActions").hidden = !detail;
   $("historyFilters").hidden = !detail;
+  const practiceButton = $("historyPractice");
+  practiceButton.hidden = true;
+  practiceButton.onclick = null;
   $("historyMore").hidden = true;
   $("historyQuestions").innerHTML = "";
   if(!detail) return;
   historyQuestionsByKey ??= new Map(Q.map(q=>[historyQuestionKey(q),q]));
-  const labels = {correct:"答对",wrong:"答错",unanswered:"未答"};
   const counts = {all:s.total,correct:s.correct,wrong:s.wrong,unanswered:s.unanswered};
   for(const button of $("historyFilters").querySelectorAll("button")){
     const type = button.dataset.filter;
-    button.textContent = (labels[type] || "全部") + " " + counts[type];
+    button.textContent = (historyResultLabels[type] || "全部") + " " + counts[type];
     button.setAttribute("aria-pressed", String(type===historyFilter));
   }
-  const rows = [];
+  const rows = [], practicePool = [];
   let matching = 0;
   refs.forEach((ref,i)=>{
     const a = readHistoryAnswer(h.detail.answers[i]);
     const type = !a ? "unanswered" : a.allCorrect ? "correct" : "wrong";
     if(historyFilter!=="all" && historyFilter!==type) return;
+    const q = historyQuestionsByKey.get(ref);
+    if(q && historyFilter!=="all") practicePool.push(q);
     if(++matching<=historyVisible){
-      const label = `第 ${i+1} 题 <span class="${type}">${labels[type]}</span>`;
-      rows.push(reviewItem(historyQuestionsByKey.get(ref),a,label));
+      const label = `第 ${i+1} 题 <span class="${type}">${historyResultLabels[type]}</span>`;
+      rows.push(reviewItem(q,a,label));
     }
   });
   $("historyQuestions").innerHTML = rows.join("") || '<div class="empty">没有符合条件的题目</div>';
   $("historyMore").hidden = matching<=historyVisible;
+  if(practicePool.length){
+    const scope = `${h.scope || "练习记录"}（${historyResultLabels[historyFilter]}复练）`;
+    practiceButton.textContent = practicePool.length===matching ? "练这组题" : `练 ${practicePool.length} 道可复练题`;
+    practiceButton.hidden = false;
+    practiceButton.onclick = ()=>{
+      startQuiz(practicePool, scope, true, practiceSlot(practicePool,scope));
+      window.scrollTo(0,0);
+    };
+  }
 }
 function showHistoryList(){
   showScreen("history");
@@ -2091,12 +2113,24 @@ $("historyList").onclick = event=>{
   $("historyDetailTitle").focus({preventScroll:true});
 };
 $("historyBackBtn").onclick = showHistoryList;
-$("historyFilters").onclick = event=>{
-  const button = event.target.closest("button[data-filter]");
-  if(!button || historyFilter===button.dataset.filter) return;
-  historyFilter = button.dataset.filter;
+function setHistoryFilter(type){
+  if(historyFilter===type) return;
+  historyFilter = type;
   historyVisible = 30;
   renderHistoryDetail();
+}
+$("historyFilters").onclick = event=>{
+  const button = event.target.closest("button[data-filter]");
+  if(button) setHistoryFilter(button.dataset.filter);
+};
+$("historyDetailStats").onclick = event=>{
+  const button = event.target.closest("button[data-filter]");
+  if(!button) return;
+  const type = button.dataset.filter;
+  setHistoryFilter(type);
+  const filter = $("historyFilters").querySelector(`[data-filter="${type}"]`);
+  filter?.focus({preventScroll:true});
+  $("historyDetailActions").scrollIntoView({block:"start"});
 };
 $("historyMore").onclick = ()=>{
   const firstNew = historyVisible;
