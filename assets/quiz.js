@@ -947,7 +947,7 @@ function saveProgress(){
     ids: session.queue.map(q=>q.id), fps: session.queue.map(fp),
     answers: session.answers, drafts: session.drafts || {}, idx: session.idx, elapsed: elapsedNow(),
     scopeLabel: session.scopeLabel, historyDate: session.historyDate || null,
-    sid: session.sid, savedAt: session.savedAt
+    sid: session.sid, savedAt: session.savedAt, tutorRoundId: session.tutorRoundId
   };
   const keys = Object.keys(all);
   if(keys.length > PROG_MAX){
@@ -993,7 +993,8 @@ function resumeSlot(slot){
   // 老版本存的是 startTime 而不是 elapsed：没法知道中间离开了多久，只好从 0 接着计
   for(const k in ansView) delete ansView[k];
   session = { queue, idx: saved.idx, answers: saved.answers, drafts: (saved.drafts && typeof saved.drafts==="object") ? saved.drafts : {},
-    elapsed: saved.elapsed||0, scopeLabel: saved.scopeLabel || slot, slot, historyDate: saved.historyDate||null, sid: newSid(), savedAt: Date.now() };
+    elapsed: saved.elapsed||0, scopeLabel: saved.scopeLabel || slot, slot, historyDate: saved.historyDate||null, sid: newSid(), savedAt: Date.now(),
+    tutorRoundId: saved.tutorRoundId || saved.sid };
   activeSince = null;
   showScreen("quiz"); renderQuestion();
   return true;
@@ -1191,7 +1192,6 @@ const tutorAssets = new URL(".", document.currentScript.src);
 const tutorStamp = new URL(document.currentScript.src).search;
 const tutorWide = matchMedia("(min-width: 68rem) and (hover: hover) and (pointer: fine)");
 var tutorState, tutorRenderer, tutorRendererReady, tutorUnlockRequest, tutorAfterUnlock, tutorUnlockFocus, tutorDeviceId;
-const tutorPanelPreferences = new Map();
 
 function loadTutorRenderer(){
   return tutorRenderer ??= Promise.all(["marked", "purify", "katex", "highlight", "tutor-render"].map(name => new Promise(resolve => {
@@ -1246,15 +1246,21 @@ function setTutorPanel(open, restoreFocus = false){
   loadTutorRenderer();
 }
 
-function saveTutorPanelPreference(state, open){
-  const preferences = tutorPanelPreferences.get(state.key) || {};
-  preferences[state.questionId] = open;
-  tutorPanelPreferences.set(state.key, preferences);
-  try { sessionStorage.setItem(state.key + "/panels", JSON.stringify(preferences)); } catch {}
+function loadTutorPanels(key){
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key));
+    if(saved && typeof saved==="object" && !Array.isArray(saved)) return saved;
+  } catch {}
+  return {};
 }
 
 function setQuestionTutorPanel(open, restoreFocus = false){
-  if(tutorState) saveTutorPanelPreference(tutorState, open);
+  if(tutorState){
+    const { panelKey, preferences, questionKey } = tutorState;
+    if(open) preferences[questionKey] = true;
+    else delete preferences[questionKey];
+    try { sessionStorage.setItem(panelKey, JSON.stringify(preferences)); } catch {}
+  }
   setTutorPanel(open, restoreFocus);
 }
 
@@ -1411,24 +1417,21 @@ async function readTutorStream(response, signal, onChoice){
 }
 
 function mountTutor(q){
-  const key = "tutor-v1/" + location.pathname + "/" + FP.get(q.id);
   if(tutorState?.practice === session && tutorState.index === session.idx) return;
   setTutorPanel(false, $("tutorPanel").contains(document.activeElement) || $("tutorUnlock").open);
+  const fingerprint = FP.get(q.id);
+  const key = "tutor-v1/" + location.pathname + "/" + fingerprint;
+  // sid 会在续练时用于区分页面，面板状态跟随本轮，不跟着 sid 一起换。
+  const roundId = session.tutorRoundId ||= session.sid || newSid();
+  const panelKey = "tutor-panels-v2/" + location.pathname + "/" + roundId;
+  const preferences = session.tutorPanels ??= loadTutorPanels(panelKey);
+  const questionKey = q.id + "/" + fingerprint;
   let history = [];
   try { history = JSON.parse(sessionStorage.getItem(key) || "[]"); } catch {}
   if(!Array.isArray(history)) history = [];
-  if(!tutorPanelPreferences.has(key)){
-    let preferences;
-    try { preferences = JSON.parse(sessionStorage.getItem(key + "/panels")); } catch {}
-    tutorPanelPreferences.set(key, preferences && typeof preferences==="object" && !Array.isArray(preferences) ? preferences : null);
-  }
-  const preferences = tutorPanelPreferences.get(key);
-  const open = preferences ? preferences[q.id]===true : history.length>0;
   const savedRounds = history.at(-1)?.roundNumber;
   let rounds = Math.max(Math.floor(history.length / 2), Number.isSafeInteger(savedRounds) ? savedRounds : 0);
-  const state = tutorState = {practice:session, index:session.idx, key, questionId:q.id, history, request:null, retry:null};
-  // 上一版保存了对话但没有面板状态。有旧对话时，首次打开本题即恢复展开。
-  if(!preferences && open) saveTutorPanelPreference(state, true);
+  const state = tutorState = {practice:session, index:session.idx, panelKey, preferences, questionKey, history, request:null, retry:null};
   const log = $("tutorLog"), status = $("tutorStatus");
   const askInput = $("tutorAsk"), webInput = $("tutorWeb"), clearButton = $("tutorClear");
   log.replaceChildren();
@@ -1626,7 +1629,7 @@ function mountTutor(q){
   $("tutorHint").onclick = () => send("给我一个思路提示，先不要透露答案。", "hint");
   $("tutorExplain").onclick = () => send("请结合我的作答讲解本题。", "explain");
   $("tutorPitfalls").onclick = () => send("请帮我总结这道题的易错点和下次做题的检查方法。", "pitfalls");
-  if(open) setTutorPanel(true);
+  if(preferences[questionKey]===true) setTutorPanel(true);
 }
 function renderQuestion(){
   mountTutor(currentQ());

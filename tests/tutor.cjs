@@ -360,10 +360,15 @@ async function browserChecks(){
         if(width===430){
           const callsBefore = observed.length, scopeBefore = observed.at(-1).scope;
           assert.equal(scopeBefore.type,"device");
-          await ev(`Object.keys(sessionStorage).filter(key=>key.startsWith("tutor-v1/") && key.endsWith("/panels")).forEach(key=>sessionStorage.removeItem(key))`);
           await c.goto(url);
-          await ev('document.querySelector("#startBtn").click()');
+          await ev('document.querySelector("#resumeContinueBtn").click()');
           assert.ok(await ev('!document.querySelector("#tutorPanel").hidden && !document.querySelector("#tutorUnlockOpen")'));
+          await ev('__quiz.finishQuiz();document.querySelector("#backToQuizBtn").click()');
+          assert.ok(await ev('!document.querySelector("#tutorPanel").hidden'));
+          await ev('__quiz.finishQuiz();document.querySelector("#retryAllBtn").click()');
+          assert.ok(await ev('document.querySelector("#tutorPanel").hidden'), '重新练习时已有对话也应保持收起');
+          await ev('document.querySelector("#tutorToggle").click()');
+          assert.ok(await ev('document.querySelector("#tutorLog").textContent.includes("本题解析")'), '手动展开仍可读到已有对话');
           await ev('document.querySelector("#tutorHint").click()');
           await until('document.querySelector("#tutorStop").hidden && !document.querySelector("#tutorUnlock").open');
           assert.equal(observed.length,callsBefore+1);

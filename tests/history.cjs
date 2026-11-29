@@ -36,7 +36,7 @@ async function runHistory(BASE, ok) {
         await press('#markGoDunno');
         assert.equal(await c.ev('__quiz.session.queue.length'), 1);
       });
-      await check('新题助教收起，回看恢复各题的展开或收起状态', async () => {
+      await check('助教在继续本轮时恢复，重新开始后各题默认收起', async () => {
         await c.goto(BASE + 'computer-graphics/');
         await press('#startBtn');
         await press('#tutorToggle');
@@ -59,10 +59,21 @@ async function runHistory(BASE, ok) {
         assert.equal(await c.ev('__quiz.session.idx'), 3, '题目总览应跳到第 4 题');
         assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '从总览切题也应收起');
         await c.goto(BASE + 'computer-graphics/');
-        await press('#startBtn');
+        await press('#resumeContinueBtn');
+        assert.equal(await c.ev('__quiz.session.idx'), 3);
         assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true);
+        await press('#prevBtn');
+        await press('#prevBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false, '刷新后继续本轮，应恢复第 2 题展开');
+        await press('#prevBtn');
+        await press('#tutorToggle');
+        await press('nav [data-screen="home"]');
+        await press('#confirmOkBtn');
+        await press('#resumeRestartBtn');
+        assert.equal(await c.ev('__quiz.session.idx'), 0);
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '重新开始后，第 1 题要收起');
         await press('#nextBtn');
-        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false, '只有打开过的题，刷新后也应恢复展开');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '重新开始后，本轮尚未打开过的第 2 题也要收起');
       });
       if (width === 1280) await check('电脑端最后一空回车只交卷，方向键仍可翻题', async () => {
         await c.send('Emulation.setTouchEmulationEnabled', {enabled:false});
