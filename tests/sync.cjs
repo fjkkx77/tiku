@@ -156,6 +156,15 @@ async function runSync(ok) {
     await go(Bd, 'lijing-daily-vocab/'); await sync(Bd);
     m = { B: await passN(Bd), cloud: cloud().items.filter(e => !e.deletedAt && /^lijingdailyvocabquiz\|ps\|\d+\|11月10日$/.test(e.id)).length };
     ok(m.B === 1 && m.cloud === 1, '刷完几遍：A 刷完 11月10日 一遍 → 云端一条、B 同步后也是 1 遍', m);
+    m = await Bd.ev(`(() => {
+      __quiz.showScreen("history");
+      document.querySelector("#historyList button").click();
+      document.querySelector('#historyFilters [data-filter="correct"]').click();
+      return {title:document.querySelector("#historyDetailTitle").textContent,
+        rows:document.querySelectorAll("#historyQuestions .review-item").length,
+        answer:document.querySelector("#historyQuestions").textContent.includes("你的答案")};
+    })()`);
+    ok(m.title === '11月10日' && m.rows === 30 && m.answer, '逐题练习记录：另一台设备同步后可按答对查看作答', m);
     await sleep(5); await fullPass(Bd); await sync(Bd); await sync(A);
     m = { A: await passN(A), B: await passN(Bd) };
     ok(m.A === 2 && m.B === 2, '刷完几遍：B 自己又刷完一遍 → 两边都是 2 遍（取并集）', m);

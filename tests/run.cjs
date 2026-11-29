@@ -476,6 +476,8 @@ function serve() {
     console.log('2d. 四级快捷入口与标记检查完成');
     await require('./passes.cjs').runPasses(BASE, ok);   // 刷完几遍（2026-11-11）：算法、科目页、首页卡片、补以前的、备份、320 宽版面
     console.log('2e. 刷完几遍检查完成');
+    await require('./history.cjs').runHistory(BASE, ok);
+    console.log('2f. 全站标记、助教切题和练习详情检查完成');
 
     /* ---------- 3. 手势 + 4. 版面 ---------- */
     c.close();

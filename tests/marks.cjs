@@ -107,7 +107,7 @@ async function runMarks(BASE, ok) {
     ok(r === 15, '?cat= 写的分类不存在：照常全勾，不会一个都不勾', r);
     await p.goto(BASE + 'os/?cat=DAY%201');
     r = await p.ev(`[document.getElementById("markCard"), document.getElementById("markKnow"), document.querySelectorAll(".catChk:checked").length===document.querySelectorAll(".catChk").length]`);
-    ok(r[0] === null && r[1] === null && r[2] === true, '没开 marks 的科目：没有标记按钮和标记卡片，界面不变', r);
+    ok(r[0] && r[1] && r[2] === true, '未配置 marks 的科目也有标记按钮和标记卡片，分类正常勾选', r);
 
     await p.goto(BASE + 'cet4-vocab/?cat=DAY%202');
     r = await p.ev(`(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));const Q=__quiz;

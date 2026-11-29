@@ -179,9 +179,29 @@ footer.qfoot .btn{flex:1;min-width:0;white-space:nowrap;padding-left:6px;padding
 .review-item .qtext{margin-bottom:6px;line-height:1.6;white-space:pre-wrap;}
 .review-item .your-ans{font-size:13px;margin-bottom:2px;}
 .review-item .correct-ans-line{font-size:13px;color:var(--green);}
-.history-item, .wrong-item{border-bottom:1px solid var(--border);padding:10px 0;font-size:14px;}
+.wrong-item{border-bottom:1px solid var(--border);padding:10px 0;font-size:14px;}
+.history-item{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:12px 4px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);font:inherit;font-size:14px;text-align:left;cursor:pointer;}
+.history-row{flex:1;min-width:0;overflow-wrap:anywhere;}
+.history-chevron{color:var(--primary-dark);font-size:22px;line-height:1;}
+@media (hover:hover){.history-item:hover{background:#f8fafc;}}
+.history-item:focus-visible,.history-filters button:focus-visible{outline:2px solid var(--primary-dark);outline-offset:-2px;}
 .history-item:last-child, .wrong-item:last-child{border-bottom:none;}
 .history-item .top, .wrong-item .top{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;margin-bottom:4px;}
+.history-toolbar{display:flex;align-items:center;gap:12px;padding:4px 12px;background:#fff;border-bottom:1px solid var(--border);font-size:14px;font-weight:600;}
+.history-toolbar .btn{min-height:44px;padding:6px 9px;border-color:transparent;}
+#historyDetailTitle{margin:0;font-size:18px;overflow-wrap:anywhere;}
+#historyDetailDate,#historyLegacy{margin:6px 0;color:var(--muted);font-size:13px;}
+#historyDetailStats{grid-template-columns:repeat(auto-fit,minmax(4rem,1fr));gap:6px;margin:14px 0 0;padding:8px 0;background:#f8fafc;border-radius:8px;}
+#historyDetailStats b{font-size:17px;}
+.history-filters{display:flex;flex-wrap:wrap;gap:6px;}
+.history-filters button{min-height:44px;padding:5px 9px;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--text);font:inherit;font-size:13px;cursor:pointer;}
+.history-filters button[aria-pressed="true"]{background:#eef2ff;color:var(--primary-dark);border-color:var(--primary-dark);font-weight:600;}
+#historyQuestions{overflow-wrap:anywhere;}
+#historyQuestions .your-ans{white-space:pre-wrap;}
+.history-question-status{margin:0 0 4px;color:var(--muted);font-size:12px;font-weight:600;}
+.history-question-status .correct{color:var(--green);}
+.history-question-status .wrong{color:var(--red);}
+#historyMore{display:block;margin:8px auto 0;min-height:44px;}
 .empty{text-align:center;color:var(--muted);padding:40px 0;font-size:14px;}
 .wrong-item .qtext{margin-bottom:4px;}
 .wrong-item .ans{color:var(--green);font-size:13px;}
@@ -335,10 +355,11 @@ body.quizzing header p.quiz-scope:has(#quizScopeText:empty){display:none;}
 /* ===== 「会 / 不会」标记（QUIZ.marks 的科目才有，2026-10-23） ===== */
 .q-head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;}
 .q-head .q-tag{min-width:0;}
-.mark-bar{display:flex;gap:6px;flex-shrink:0;margin-top:-4px;}
+/* 标记按钮的扩展命中范围留在题头内，并给正文首行的行内填空留出上伸空间。 */
+.mark-bar{--mark-hit-outset:8px;display:flex;gap:6px;flex-shrink:0;margin-top:-4px;padding-bottom:calc(var(--mark-hit-outset) + .25rem);}
 /* 看着是小胶囊，可点范围用透明的上下内边距撑到 44px（HIG 最小点按区域） */
 .mark-btn{position:relative;font-size:13px;font-weight:600;line-height:1;padding:7px 11px;border-radius:15px;border:1px solid var(--border);background:#fff;color:var(--muted);cursor:pointer;-webkit-tap-highlight-color:transparent;transition:background .15s,color .15s,border-color .15s;}
-.mark-btn::after{content:"";position:absolute;left:-3px;right:-3px;top:-8px;bottom:-8px;}
+.mark-btn::after{content:"";position:absolute;left:-3px;right:-3px;top:calc(-1 * var(--mark-hit-outset));bottom:calc(-1 * var(--mark-hit-outset));}
 .mark-btn.know.on{background:#e8f7ee;border-color:var(--green);color:var(--green);}
 .mark-btn.dunno.on{background:#fdecec;border-color:var(--red);color:var(--red);}
 .mark-card .mark-title{font-size:14px;font-weight:bold;margin-bottom:10px;}

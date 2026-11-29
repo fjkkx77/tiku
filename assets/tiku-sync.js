@@ -93,7 +93,7 @@
   function intrinsic(id, v) {
     let t = 0;
     if (id.indexOf('|wb|') > 0) t = Number(v.lastWrongAt);
-    else if (id.indexOf('|h|') > 0) t = Number(v.date);
+    else if (id.indexOf('|h|') > 0) t = Number(v.detailAt) || Number(v.date);
     else if (/\|prog$/.test(id) || id.indexOf('|pg|') > 0) t = Number(v.savedAt);
     else if (id.indexOf('|mk|') > 0) t = Number(v.t);
     else if (id.indexOf('|d|') > 0) return 1;

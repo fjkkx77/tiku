@@ -1,0 +1,123 @@
+const assert = require('node:assert/strict');
+const { open, sleep } = require('./cdp.cjs');
+
+async function runHistory(BASE, ok) {
+  for (const width of [320, 390, 430, 1280]) {
+    const c = await open(width, 800, 1);
+    try {
+      await c.goto(BASE + 'computer-graphics/');
+      const press = async selector => {
+        const point = await c.ev(`(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return null;
+          el.scrollIntoView({block:'center'});
+          const r = el.getBoundingClientRect();
+          return {x:r.left+r.width/2,y:r.top+r.height/2};
+        })()`);
+        assert.ok(point, selector + ' 应可点击');
+        if (width < 900) {
+          await c.send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+          await c.send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+        } else {
+          await c.send('Input.dispatchMouseEvent', {type:'mousePressed', button:'left', clickCount:1, ...point});
+          await c.send('Input.dispatchMouseEvent', {type:'mouseReleased', button:'left', clickCount:1, ...point});
+        }
+      };
+      const check = async (description, scenario) => {
+        try { await scenario(); ok(true, width + 'px ' + description); }
+        catch (error) { ok(false, width + 'px ' + description, error.message); }
+      };
+      await check('普通科目可标记、刷新后可从「不会的」开练', async () => {
+        await press('#startBtn');
+        await press('#markDunno');
+        assert.equal(await c.ev('document.querySelector("#markDunno").getAttribute("aria-pressed")'), 'true');
+        await c.goto(BASE + 'computer-graphics/');
+        assert.equal(await c.ev('document.querySelector("#markGoDunno b").textContent'), '1');
+        await press('#markGoDunno');
+        assert.equal(await c.ev('__quiz.session.queue.length'), 1);
+      });
+      await check('切题收起助教，同题重画保持打开，总览跳题同样收起', async () => {
+        await c.goto(BASE + 'computer-graphics/');
+        await press('#startBtn');
+        await press('#tutorToggle');
+        await c.ev('__quiz.renderQuestion()');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false);
+        await press('#nextBtn');
+        assert.equal(await c.ev('document.querySelector("#tutorToggle").getAttribute("aria-expanded")'), 'false');
+        await press('#tutorToggle');
+        await press('#overviewLink');
+        await sleep(350);
+        await press('#ovContent [data-idx="3"]');
+        assert.equal(await c.ev('__quiz.session.idx'), 3, '题目总览应跳到第 4 题');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '从总览切题也应收起');
+      });
+      await check('练习后查看各结果、续答更新、重载保留，旧记录只有统计', async () => {
+        await c.goto(BASE + 'computer-graphics/');
+        await c.ev(`localStorage.setItem('computergraphicsquiz_history',JSON.stringify([{date:1700000000000,scope:'旧练习',total:96,correct:63,wrong:31,durationSec:1263}])); __quiz.refreshFromStorage();
+          localStorage.setItem('computergraphicsquiz_exammode','false')`);
+        await c.goto(BASE + 'computer-graphics/');
+        await press('#startBtn');
+        await c.ev(`__quiz.pickOption(__quiz.session.queue[0].correct); __quiz.submitAnswer();
+          document.getElementById('nextBtn').click();
+          const q = __quiz.session.queue[1];
+          __quiz.pickOption(Object.keys(q.options).find(k=>k!==q.correct)); __quiz.submitAnswer();`);
+        await press('#quitQuizBtn');
+        await press('#confirmOkBtn');
+        await press('#backToQuizBtn');
+        await press('#nextBtn');
+        await c.ev('__quiz.pickOption(__quiz.session.queue[2].correct); __quiz.submitAnswer()');
+        await press('#quitQuizBtn');
+        await press('#confirmOkBtn');
+        await c.goto(BASE + 'computer-graphics/');
+        await press('nav [data-screen="history"]');
+        assert.equal(await c.ev('document.querySelectorAll("#historyList button").length'), 2);
+        await press('#historyList button');
+        assert.match(await c.ev('document.querySelector("#historyDetailStats").textContent'), /3已答.*93未答/s);
+        await press('#historyFilters [data-filter="wrong"]');
+        assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /第 2 题.*答错.*你的答案.*正确答案/s);
+        await press('#historyFilters [data-filter="correct"]');
+        assert.equal(await c.ev('document.querySelectorAll("#historyQuestions .review-item").length'), 2);
+        await press('#historyFilters [data-filter="unanswered"]');
+        assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /第 4 题.*未答/s);
+        await press('#historyMore');
+        assert.equal(await c.ev('document.querySelectorAll("#historyQuestions .review-item").length'), 60);
+        assert.equal(await c.ev('document.documentElement.scrollWidth <= innerWidth'), true);
+        await c.ev('window.scrollTo(0,document.body.scrollHeight)');
+        await sleep(100);
+        assert.ok(await c.ev('document.querySelector("#historyBackBtn").getBoundingClientRect().top > 0 && document.querySelector("#historyBackBtn").getBoundingClientRect().bottom < innerHeight'));
+        await c.ev('history.back()');
+        await sleep(100);
+        assert.equal(await c.ev('document.querySelector("#screen-history").classList.contains("active")'), true);
+        await press('#historyList button:last-child');
+        assert.match(await c.ev('document.querySelector("#historyDetailStats").textContent'), /94已答.*2未答/s);
+        assert.match(await c.ev('document.querySelector("#historyLegacy").textContent'), /未保存逐题/);
+        assert.equal(await c.ev('document.querySelector("#historyFilters").hidden'), true);
+        assert.deepEqual(c.errors, []);
+      });
+      if (width === 390) await check('填空原文可备份恢复，题干变化时保留原作答', async () => {
+        await c.goto(BASE + 'os/');
+        await c.ev(`__quiz.startQuiz([QUESTIONS.find(q=>q.type==="blank")],"填空回看",false);
+          const input = document.querySelector(".blank-input");
+          input.value = "<img src=x> 原作答";
+          __quiz.submitAnswer();
+          __quiz.finishQuiz();`);
+        const stored = await c.ev('localStorage.getItem("osquiz_history")');
+        assert.ok(stored);
+        await c.goto(BASE);
+        await c.ev(`localStorage.removeItem("osquiz_history"); mergeItem("osquiz_history",${JSON.stringify(stored)});`);
+        await c.goto(BASE + 'os/');
+        await press('nav [data-screen="history"]');
+        await press('#historyList button');
+        assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /原作答/);
+        assert.equal(await c.ev('document.querySelector("#historyQuestions img")'), null);
+        await c.goto(BASE + 'os/');
+        await c.ev('QUESTIONS.find(q=>q.type==="blank").text += "修订后的版本"');
+        await press('nav [data-screen="history"]');
+        await press('#historyList button');
+        assert.match(await c.ev('document.querySelector("#historyQuestions").textContent'), /题库已更新.*原作答/s);
+        assert.deepEqual(c.errors, []);
+      });
+    } finally { c.close(); }
+  }
+}
+module.exports = { runHistory };

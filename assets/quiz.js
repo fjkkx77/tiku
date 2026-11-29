@@ -1,11 +1,10 @@
 /* =====================================================================
-   刷题站通用引擎 —— 8 个科目站共用这一份，改这里 = 8 个站一起改。
+   刷题站通用引擎 —— 所有科目共用逐题标记、作答、练习记录和 AI 助教。
    以前每个站是一份完整拷贝，改着改着各自走样（同一个 bug 有的站修了有的没修），2026-10 合并成这一份。
 
    科目页只需要在引用本文件之前声明两样东西：
-     const QUIZ = { title, subtitle, prefix, intro, catWord?, programmingCat?, sourceOrder?, font?, wordlist?, normalize?, fpAlias?, marks? }
+     const QUIZ = { title, subtitle, prefix, intro, catWord?, programmingCat?, sourceOrder?, font?, wordlist?, normalize?, fpAlias? }
      （fpAlias：改了某道题的答案后填「旧指纹 → 新指纹」，见 migrateFp）
-     （marks: true：题目卡片右上角出「会 / 不会」标记，开始练习页出「不会的 / 会的」入口；2026-10-23 四级两科先开）
    网址带 ?cat=分类名（如 ?cat=DAY%203）：打开时开始练习页只勾这一个分类（首页的 DAY 快捷入口用它）
      const QUESTIONS = [ ...题库... ]
    题目对象：
@@ -83,6 +82,10 @@ document.body.insertAdjacentHTML("afterbegin", `
     <button data-screen="wrongbook">错题本</button>
     <button data-screen="history">练习记录</button>
   </nav>
+  <div id="historyToolbar" class="history-toolbar" hidden>
+    <button class="btn secondary" type="button" id="historyBackBtn">‹ 返回记录</button>
+    <span>练习详情</span>
+  </div>
   </div>
   <main>
 
@@ -91,7 +94,7 @@ document.body.insertAdjacentHTML("afterbegin", `
         <div class="resume-title">📖 进行中的练习</div>
         <div id="resumeList"></div>
       </div>
-      ${CFG.marks ? `<div class="card mark-card" id="markCard"></div>` : ""}
+      <div class="card mark-card" id="markCard"></div>
       <div class="card">
         <div class="toplinks">
           <span id="selAll" role="button" tabindex="0">全选</span>
@@ -135,11 +138,12 @@ document.body.insertAdjacentHTML("afterbegin", `
       </div>
       <div class="quiz-columns">
       <div class="card qcard">
-        ${CFG.marks ? `<div class="q-head"><div class="q-tag" id="qTag"></div>
+        <div class="q-head"><div class="q-tag" id="qTag"></div>
           <div class="mark-bar" role="group" aria-label="标记这道题">
             <button type="button" class="mark-btn know" id="markKnow" aria-pressed="false">✓ 会</button>
             <button type="button" class="mark-btn dunno" id="markDunno" aria-pressed="false">✗ 不会</button>
-          </div></div>` : `<div class="q-tag" id="qTag"></div>`}
+          </div>
+        </div>
         <div class="q-text" id="qText"></div>
         <div id="qCode" class="q-code" hidden></div>
         <div id="qBody"></div>
@@ -264,6 +268,25 @@ document.body.insertAdjacentHTML("afterbegin", `
       </div>
     </section>
 
+    <section class="screen" id="screen-historydetail">
+      <div class="card">
+        <h2 id="historyDetailTitle" tabindex="-1"></h2>
+        <p id="historyDetailDate"></p>
+        <div id="historyDetailStats" class="stat-grid"></div>
+      </div>
+      <div class="card">
+        <p id="historyLegacy" hidden>这条旧记录未保存逐题作答，可查看上面的练习统计。</p>
+        <div id="historyFilters" class="history-filters" role="group" aria-label="筛选题目">
+          <button type="button" data-filter="all">全部</button>
+          <button type="button" data-filter="wrong">答错</button>
+          <button type="button" data-filter="correct">答对</button>
+          <button type="button" data-filter="unanswered">未答</button>
+        </div>
+        <div id="historyQuestions"></div>
+        <button type="button" class="btn secondary" id="historyMore" hidden>显示更多</button>
+      </div>
+    </section>
+
     <!-- 自定义确认弹窗（替代原生 confirm/alert，保证跨设备/浏览器样式一致） -->
     <div class="confirm-backdrop" id="confirmBackdrop">
       <div class="confirm-box">
@@ -325,7 +348,7 @@ const LS_REMOVED = CFG.prefix+"_wbremoved";
 function markRemoved(ids){ const m = loadJSON(LS_REMOVED, {}); const out = (m && typeof m === "object" && !Array.isArray(m)) ? m : {}; const now = Date.now(); ids.forEach(id=>{ out[id] = now; }); saveJSON(LS_REMOVED, out); }
 function markDone(q){ doneSet = loadJSON(LS_DONE, {}) || {}; if(typeof doneSet !== "object" || Array.isArray(doneSet)) doneSet = {}; doneSet[fp(q)] = 1; saveJSON(LS_DONE, doneSet); saveCatDone(); }
 
-/* 「会 / 不会」标记（CFG.marks 才有）：按指纹记，{指纹: {s:"know"|"dunno", t:标记时间, c:分类}}。
+/* 「会 / 不会」标记：按指纹记，{指纹: {s:"know"|"dunno", t:标记时间, c:分类}}。
    c 存下来是给首页 DAY 快捷入口数「这一天不会几个」用的（首页不加载题库） */
 const LS_MARKS = CFG.prefix+"_marks", LS_CATDONE = CFG.prefix+"_catdone";
 /* 刷完几遍（2026-11-11，算法在 assets/passes.js）：每个分类题库里几题；「全部<分类叫法>」是开始练习时全选的范围文字 */
@@ -345,7 +368,6 @@ function updateMarks(fn){ marks = cleanMarks(loadJSON(LS_MARKS, {})); fn(marks);
 function markOf(q){ return marks[FP.get(q.id)] || null; }
 /* 各分类做过几题：首页 DAY 快捷入口显示「已做 x/116」用。只是从「做过的题」推出来的本机缓存，不同步、不进备份 */
 function saveCatDone(){
-  if(!CFG.marks) return;
   const o = {}; Q.forEach(q=>{ if(doneSet[FP.get(q.id)]) o[q.cat] = (o[q.cat]||0) + 1; });
   try{ localStorage.setItem(LS_CATDONE, JSON.stringify(o)); }catch(e){}
 }
@@ -354,7 +376,9 @@ function saveCatDone(){
    老的错题记录和续练进度就会对到别的题上，而且没有任何提示。
    所以读的时候拿内容指纹对一下：对不上就按内容把它找回来；找不回来也不张冠李戴。 */
 function fp(o){
-  const s = (o.text||"") + "\u0001" + JSON.stringify(o.options || o.ans || "");
+  return hashQuestion((o.text||"") + "\u0001" + JSON.stringify(o.options || o.ans || ""));
+}
+function hashQuestion(s){
   let h = 5381; for(let i=0;i<s.length;i++) h = ((h<<5) + h + s.charCodeAt(i)) | 0;
   return (h>>>0).toString(36);
 }
@@ -701,7 +725,9 @@ function showScreen(name){
   document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
   $("ovBackdrop").classList.remove("show");
   $("screen-"+name).classList.add("active");
-  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active", b.dataset.screen===name));
+  const historyDetail = name==="historydetail";
+  $("historyToolbar").hidden = !historyDetail;
+  document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active", b.dataset.screen===(historyDetail ? "history" : name)));
   document.body.classList.toggle("quizzing", name==="quiz");
   // 答题时标题下面写「正在练习 · 范围」，让人一眼知道在刷哪一科、哪部分（2026-10-15 用户嫌答题页顶栏太窄、看不出在刷什么）
   // 2026-10-21 用户定：本次的对错统计也挪到这一行、接在范围后面（原来在进度条下面，和三个按钮挤成两行）
@@ -719,6 +745,7 @@ document.querySelectorAll("nav button").forEach(b=>b.addEventListener("click", a
     if(!await showConfirm("你正在刷题中，确定要切换到其他页面吗？\n放心，当前进度（包括这道题已经填的内容）已自动保存，可以稍后在「开始练习」页点击「继续上次练习」找回。")) return;
   }
   if(b.dataset.screen==="home") renderCatList();
+  if(b.dataset.screen==="history" && isActive("screen-historydetail")){ showHistoryList(); return; }
   showScreen(b.dataset.screen);
 }));
 
@@ -737,6 +764,11 @@ window.addEventListener("popstate", ()=>{
   if(hasShow("confirmBackdrop") || isActive("screen-overview")){
     // 有浮层：这次返回只用来关浮层，把垫的那一条补回去
     if(hasShow("confirmBackdrop")) ($("confirmCancelBtn").hidden ? $("confirmOkBtn") : $("confirmCancelBtn")).click(); else closeOverview();
+    try{ history.pushState({ tikuInner: 1 }, ""); }catch(e){ backArmed = false; }
+    return;
+  }
+  if(isActive("screen-historydetail")){
+    showHistoryList();
     try{ history.pushState({ tikuInner: 1 }, ""); }catch(e){ backArmed = false; }
     return;
   }
@@ -792,7 +824,7 @@ function renderMarkCard(){
   $("markGoKnow").onclick = ()=>startQuiz(know, scope() + "（会的，先标的在前）", true);
 }
 function renderMarkBar(){
-  if(!CFG.marks || !session) return;
+  if(!session) return;
   const m = markOf(currentQ());
   [["markKnow","know"],["markDunno","dunno"]].forEach(([id, s])=>{ const on = !!m && m.s===s; $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on ? "true" : "false"); });
 }
@@ -804,11 +836,9 @@ function setMark(s){
   renderMarkBar();
   toast(now==="know" ? "已标记：会" : now==="dunno" ? "已标记：不会" : "已取消标记", 1200);
 }
-if(CFG.marks){
-  $("markKnow").addEventListener("click", ()=>setMark("know"));
-  $("markDunno").addEventListener("click", ()=>setMark("dunno"));
-  $("catList").addEventListener("change", renderMarkCard);
-}
+$("markKnow").addEventListener("click", ()=>setMark("know"));
+$("markDunno").addEventListener("click", ()=>setMark("dunno"));
+$("catList").addEventListener("change", renderMarkCard);
 function isDone(q){ return !!doneSet[FP.get(q.id)]; }
 function checkedCats(){ return [...document.querySelectorAll(".catChk:checked")].map(c=>c.value); }
 $("selAll").onclick = ()=>{ document.querySelectorAll(".catChk").forEach(c=>c.checked=true); renderMarkCard(); };
@@ -865,6 +895,7 @@ function refreshFromStorage(){
   if(isActive("screen-home")) renderCatList();
   if(isActive("screen-wrongbook")) renderWrongbook();
   if(isActive("screen-history")) renderHistory();
+  if(isActive("screen-historydetail")) renderHistoryDetail();
 }
 function checkStale(){
   if(session && !session.finished && isActive("screen-quiz") && someoneElseIsNewer()){
@@ -1273,7 +1304,7 @@ function setupTutor(){
     tutorUnlockRequest?.abort();
     tutorAfterUnlock = null;
     $("tutorToken").value = "";
-    tutorUnlockFocus?.focus({preventScroll:true});
+    if(!$("tutorPanel").hidden) tutorUnlockFocus?.focus({preventScroll:true});
   });
   $("tutorUnlockForm").onsubmit = async event => {
     event.preventDefault();
@@ -1365,15 +1396,14 @@ async function readTutorStream(response, signal, onChoice){
 
 function mountTutor(q){
   const key = "tutor-v1/" + location.pathname + "/" + FP.get(q.id);
-  if(tutorState?.key === key) return;
-  tutorState?.request?.abort();
-  if($("tutorUnlock").open) $("tutorUnlock").close();
+  if(tutorState?.practice === session && tutorState.index === session.idx) return;
+  setTutorPanel(false, $("tutorPanel").contains(document.activeElement) || $("tutorUnlock").open);
   let history = [];
   try { history = JSON.parse(sessionStorage.getItem(key) || "[]"); } catch {}
   if(!Array.isArray(history)) history = [];
   const savedRounds = history.at(-1)?.roundNumber;
   let rounds = Math.max(Math.floor(history.length / 2), Number.isSafeInteger(savedRounds) ? savedRounds : 0);
-  const state = tutorState = {key, history, request:null, retry:null};
+  const state = tutorState = {practice:session, index:session.idx, history, request:null, retry:null};
   const log = $("tutorLog"), status = $("tutorStatus");
   const askInput = $("tutorAsk"), webInput = $("tutorWeb"), clearButton = $("tutorClear");
   log.replaceChildren();
@@ -1778,7 +1808,7 @@ function recordAnswer(q, record){
     }
   });
   // 标了「会」的题答错了：说明还没真会，自动改回「不会」（2026-10-23 用户定）
-  if(CFG.marks && !record.allCorrect && (markOf(q)||{}).s==="know"){
+  if(!record.allCorrect && (markOf(q)||{}).s==="know"){
     updateMarks(m=>{ m[FP.get(q.id)] = { s: "dunno", t: Date.now(), c: q.cat }; });
     renderMarkBar();
     toast("这题标的是「会」，但答错了，已改回「不会」", 2600);
@@ -1835,20 +1865,27 @@ function finishQuiz(){
   timerPause();
   const s = sessionStats(), durationSec = Math.round(elapsedNow()/1000);
   const rate = pct(s.correct, s.answered);       // 正确率 = 答对 / 已答。旧版除以总题数：答 1 题对 1 题显示 1%
+  let historySaved = true;
   // 一题没答就结束：不记练习记录（以前会记一条"对0 错0 正确率 –"）
   if(s.answered || session.historyDate){
-    const entry = { date: session.historyDate || Date.now(), scope: session.scopeLabel, total: s.total, correct: s.correct, wrong: s.wrong, rate, durationSec };
+    const now = Date.now();
+    const entry = { date: session.historyDate || now, scope: session.scopeLabel, total: s.total, correct: s.correct, wrong: s.wrong, rate, durationSec,
+      detailAt: now, detail: captureHistoryDetail() };
     // 从结果页「返回本次练习」接着答再结束：更新同一条记录，而不是再记一条
-    updateHistory(list=>{
+    historySaved = updateHistory(list=>{
+      if(!session.historyDate){
+        const dates = new Set(list.map(h=>h.date));
+        while(dates.has(entry.date)) entry.date++;
+      }
       const at = list.findIndex(h=>h.date===entry.date);
       if(at>=0) list[at] = entry; else { list.push(entry); list.sort((a,b)=>num(b.date)-num(a.date)); }
     });
-    session.historyDate = entry.date;
+    if(historySaved) session.historyDate = entry.date;
     // 这次把哪些分类整个答完了：各记一遍（键是这条记录的时间，「返回本次练习」再结束不会多记）
-    if(PASSES){ const q = session.queue; PASSES.add(CFG.prefix, PASSES.fullCats(q, i=>!!session.answers[i], CAT_SIZE).map(c=>PASSES.keyOf(entry.date, c))); }
+    if(historySaved && PASSES){ const q = session.queue; PASSES.add(CFG.prefix, PASSES.fullCats(q, i=>!!session.answers[i], CAT_SIZE).map(c=>PASSES.keyOf(entry.date, c))); }
   }
   session.finished = true;
-  if(!someoneElseIsNewer()) clearProgress(session.slot);
+  if(historySaved && !someoneElseIsNewer()) clearProgress(session.slot);
   $("resTotal").textContent = s.total;
   $("resAnswered").textContent = s.answered;
   $("resUnanswered").textContent = s.total - s.answered;
@@ -1873,25 +1910,34 @@ function renderResultList(wantCorrect){
   session.queue.forEach((q,i)=>{ const a = session.answers[i]; if(a && a.allCorrect===wantCorrect) items.push({q,a}); });
   const body = $("resultListBody");
   if(!items.length){ body.innerHTML = `<div class="empty">没有符合条件的题目</div>`; return; }
-  body.innerHTML = items.map(({q,a})=>{
-    // 填空题跟答题页同一套规则（2026-10-19）：空在代码里或 5 空以上逐空列出（带你填的），其余一行、分号隔开
-    if(q.type!=="mcq" && !q.vocab && prefersList(q)){
-      const hints = a.allCorrect ? [] : nearHints(q, a.userInputs, a.assignment);
-      return `<div class="review-item">
-      <div class="qtext">${esc(plainText(q, true))}</div>
-      ${ansListHtml(q, a.userInputs||[], a.assignment, a.allCorrect, hints)}${explanationHtml(q)}
-    </div>`;
-    }
-    let yours;
-    if(q.type==="mcq") yours = esc(a.selectedOpt ? `${a.selectedOpt}. ${q.options[a.selectedOpt]}` : "未作答");
-    else yours = oneLineHtml((a.userInputs||[]).map(v=>v.trim() ? v : "（未填）"));
-    const near = q.type==="blank" && !q.vocab && !a.allCorrect ? nearHints(q, a.userInputs, a.assignment).map((h,i)=>h ? `<div class="ans-near">差一点：你填的「${esc(String(a.userInputs[i]).trim())}」${h.text}</div>` : "").join("") : "";
+  body.innerHTML = items.map(({q,a})=>reviewItem(q,a)).join("");
+}
+function reviewItem(q,a,label=""){
+  const header = label ? `<p class="history-question-status">${label}</p>` : "";
+  const numbered = !!(q && a && q.type!=="mcq" && !q.vocab && prefersList(q));
+  const question = q ? esc(plainText(q, numbered)) : "题库已更新，原题内容无法对照。";
+  const inputs = a?.userInputs || [];
+  if(!q || !a){
+    const response = a?.selectedOpt ? esc(a.selectedOpt) : oneLineHtml(inputs);
+    return `<div class="review-item">${header}<div class="qtext">${question}</div>${response ? `<div class="your-ans">你的答案：${response}</div>` : ""}${q ? `<div class="correct-ans-line">参考答案：${esc(ansText(q))}</div>` : ""}</div>`;
+  }
+  // 代码填空或五空以上逐空显示，其余沿用一行对照。
+  if(numbered){
+    const hints = a.allCorrect ? [] : nearHints(q, inputs, a.assignment);
     return `<div class="review-item">
-      <div class="qtext">${esc(plainText(q))}</div>
+      ${header}<div class="qtext">${question}</div>
+      ${ansListHtml(q, inputs, a.assignment, a.allCorrect, hints)}${explanationHtml(q)}
+    </div>`;
+  }
+  let yours;
+  if(q.type==="mcq") yours = esc(a.selectedOpt ? `${a.selectedOpt}. ${q.options[a.selectedOpt] ?? ""}` : "未作答");
+  else yours = oneLineHtml(inputs.map(v=>v.trim() ? v : "（未填）"));
+  const near = q.type==="blank" && !q.vocab && !a.allCorrect ? nearHints(q, inputs, a.assignment).map((h,i)=>h ? `<div class="ans-near">差一点：你填的「${esc(String(inputs[i]).trim())}」${h.text}</div>` : "").join("") : "";
+  return `<div class="review-item">
+      ${header}<div class="qtext">${question}</div>
       <div class="your-ans" style="color:${a.allCorrect?"var(--green)":"var(--red)"}">你的答案：${yours}</div>
       <div class="correct-ans-line">${q.vocab?"参考译文":q.type==="essay"?"参考答案":"正确答案"}：${q.type!=="blank" || q.vocab ? esc(ansText(q)) : ansLineHtml(q)}</div>${near}${explanationHtml(q)}
     </div>`;
-  }).join("");
 }
 $("resCorrectBox").onclick = ()=>{ renderResultList(true); showScreen("resultlist"); };
 $("resWrongBox").onclick = ()=>{ renderResultList(false); showScreen("resultlist"); };
@@ -1945,17 +1991,120 @@ function renderWrongbook(){
 }
 
 /* ===================== 练习记录 ===================== */
+// 只存答题顺序及作答，避免反复把整份大题库写入备份／同步。
+// 题库更新后按内容核对题目，旧题序无论插题还是删题都不会对到另一题。
+function historyQuestionKey(q){
+  return hashQuestion(JSON.stringify([q.type,q.cat,q.text,q.code,q.options,q.correct,q.ans,q.ordered,q.vocab,q.explanation]));
+}
+function captureHistoryDetail(){
+  return {
+    refs: session.queue.map(historyQuestionKey).join("."),
+    answers: session.queue.map((_,i)=>{
+      const a = session.answers[i];
+      if(!a) return null;
+      const verdict = a.allCorrect ? 1 : 0;
+      return a.selectedOpt ? [verdict,a.selectedOpt] : [verdict,a.userInputs,a.assignment];
+    })
+  };
+}
+function readHistoryAnswer(stored){
+  if(!Array.isArray(stored) || (stored[0]!==0 && stored[0]!==1)) return null;
+  const allCorrect = stored[0]===1, value = stored[1];
+  if(typeof value==="string") return {allCorrect,selectedOpt:value};
+  const userInputs = Array.isArray(value) ? value.map(v=>typeof v==="string" ? v : "") : [];
+  const assignment = Array.isArray(stored[2]) ? stored[2] : [];
+  return {allCorrect,userInputs,assignment};
+}
+function historyStats(h){
+  const total = num(h.total), correct = num(h.correct), wrong = num(h.wrong), answered = correct + wrong;
+  return {total,correct,wrong,answered,unanswered:Math.max(0,total-answered),rate:answered ? pct(correct,answered)+"%" : "–",time:fmtTime(num(h.durationSec))};
+}
+let openedHistoryDate, historyFilter = "all", historyVisible = 30, historyQuestionsByKey;
+let historyListScroll = 0;
 function renderHistory(){
   const list = $("historyList");
   if(!historyList.length){ list.innerHTML = `<div class="empty">还没有练习记录，快去开始第一次练习吧～</div>`; return; }
-  list.innerHTML = historyList.map(h=>{
-    const correct = num(h.correct), wrong = num(h.wrong), answered = correct + wrong;   // 老记录存的 rate 是"答对/总题数"，这里统一按已答重算
-    return `<div class="history-item">
-      <div class="top"><span>${fmtDate(num(h.date))}</span><span>用时 ${fmtTime(num(h.durationSec))}</span></div>
-      <div>${esc(h.scope)} · 共${num(h.total)}题 · 对<b style="color:var(--green)">${correct}</b> 错<b style="color:var(--red)">${wrong}</b> · 正确率 <b>${answered ? pct(correct, answered)+"%" : "–"}</b></div>
-    </div>`;
+  list.innerHTML = historyList.map((h,i)=>{
+    const s = historyStats(h);
+    return `<button type="button" class="history-item" data-history-index="${i}">
+      <span class="history-row"><span class="top"><span>${fmtDate(num(h.date))}</span><span>用时 ${s.time}</span></span>
+      <span>${esc(h.scope)} · 共${s.total}题 · 对<b style="color:var(--green)">${s.correct}</b> 错<b style="color:var(--red)">${s.wrong}</b> · 正确率 <b>${s.rate}</b></span></span>
+      <span class="history-chevron" aria-hidden="true">›</span>
+    </button>`;
   }).join("");
 }
+function renderHistoryDetail(){
+  const h = historyList.find(entry=>entry.date===openedHistoryDate);
+  if(!h){ showHistoryList(); return; }
+  const s = historyStats(h);
+  $("historyDetailTitle").textContent = h.scope || "练习详情";
+  $("historyDetailDate").textContent = new Date(num(h.date)).toLocaleString("zh-CN",{hour12:false});
+  $("historyDetailStats").innerHTML = [[s.total,"总题数"],[s.answered,"已答"],[s.unanswered,"未答"],
+    [s.correct,"答对","var(--green)"],[s.wrong,"答错","var(--red)"],[s.rate,"正确率"],[s.time,"用时"]]
+    .map(([value,label,color])=>`<div><b${color ? ` style="color:${color}"` : ""}>${value}</b><span>${label}</span></div>`).join("");
+  const refs = typeof h.detail?.refs==="string" ? h.detail.refs.split(".") : [];
+  const detail = refs.length && refs.length===s.total && Array.isArray(h.detail.answers) && h.detail.answers.length===refs.length;
+  $("historyLegacy").hidden = !!detail;
+  $("historyFilters").hidden = !detail;
+  $("historyMore").hidden = true;
+  $("historyQuestions").innerHTML = "";
+  if(!detail) return;
+  historyQuestionsByKey ??= new Map(Q.map(q=>[historyQuestionKey(q),q]));
+  const labels = {correct:"答对",wrong:"答错",unanswered:"未答"};
+  const counts = {all:s.total,correct:s.correct,wrong:s.wrong,unanswered:s.unanswered};
+  for(const button of $("historyFilters").querySelectorAll("button")){
+    const type = button.dataset.filter;
+    button.textContent = (labels[type] || "全部") + " " + counts[type];
+    button.setAttribute("aria-pressed", String(type===historyFilter));
+  }
+  const rows = [];
+  let matching = 0;
+  refs.forEach((ref,i)=>{
+    const a = readHistoryAnswer(h.detail.answers[i]);
+    const type = !a ? "unanswered" : a.allCorrect ? "correct" : "wrong";
+    if(historyFilter!=="all" && historyFilter!==type) return;
+    if(++matching<=historyVisible){
+      const label = `第 ${i+1} 题 <span class="${type}">${labels[type]}</span>`;
+      rows.push(reviewItem(historyQuestionsByKey.get(ref),a,label));
+    }
+  });
+  $("historyQuestions").innerHTML = rows.join("") || '<div class="empty">没有符合条件的题目</div>';
+  $("historyMore").hidden = matching<=historyVisible;
+}
+function showHistoryList(){
+  showScreen("history");
+  window.scrollTo(0,historyListScroll);
+  const index = historyList.findIndex(h=>h.date===openedHistoryDate);
+  $("historyList").querySelector(`[data-history-index="${index}"]`)?.focus({preventScroll:true});
+}
+$("historyList").onclick = event=>{
+  const button = event.target.closest("button[data-history-index]");
+  const h = button && historyList[Number(button.dataset.historyIndex)];
+  if(!h) return;
+  openedHistoryDate = h.date;
+  historyListScroll = window.scrollY;
+  historyFilter = "all";
+  historyVisible = 30;
+  renderHistoryDetail();
+  showScreen("historydetail");
+  window.scrollTo(0,0);
+  $("historyDetailTitle").focus({preventScroll:true});
+};
+$("historyBackBtn").onclick = showHistoryList;
+$("historyFilters").onclick = event=>{
+  const button = event.target.closest("button[data-filter]");
+  if(!button || historyFilter===button.dataset.filter) return;
+  historyFilter = button.dataset.filter;
+  historyVisible = 30;
+  renderHistoryDetail();
+};
+$("historyMore").onclick = ()=>{
+  const firstNew = historyVisible;
+  historyVisible += 30;
+  renderHistoryDetail();
+  const row = $("historyQuestions").children[firstNew];
+  if(row){ row.tabIndex = -1; row.focus({preventScroll:true}); }
+};
 $("clearHistoryBtn").onclick = async ()=>{
   // 刷完几遍也一起清零（它是从练习里记下来的；不清的话记录没了、卡片上还挂着遍数，对不上）
   if(await showConfirm("确定清空所有练习记录吗？每个" + CFG.catWord + "「刷完几遍」也会一起清零。此操作不可恢复。")){ historyList = []; saveJSON(LS_HISTORY, historyList); if(PASSES) PASSES.clear(CFG.prefix); renderHistory(); }

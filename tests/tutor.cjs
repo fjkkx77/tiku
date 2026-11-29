@@ -290,7 +290,10 @@ async function browserChecks(){
         assert.equal(observed.at(-1).mode,"free");
         await ev('document.querySelector("#nextBtn").click()');
         assert.equal(await ev('document.querySelector("#tutorLog").textContent'),"");
+        assert.ok(await ev('document.querySelector("#tutorPanel").hidden && document.querySelector("#tutorToggle").getAttribute("aria-expanded")==="false"'));
         await ev('document.querySelector("#prevBtn").click()');
+        assert.ok(await ev('document.querySelector("#tutorPanel").hidden'));
+        await ev('document.querySelector("#tutorToggle").click()');
         await until('document.querySelectorAll("#tutorLog a").length===2');
         await ev('document.querySelector("#tutorWeb").checked=true; document.querySelector("#tutorAsk").value="今日AI大事"; document.querySelector("#tutorSend").click()');
         await until('document.querySelectorAll(".tutor-citation").length===2');
@@ -303,7 +306,7 @@ async function browserChecks(){
         await ev('document.querySelector("details.tutor-sources summary").click()');
         assert.ok(await ev('document.querySelector("details.tutor-sources").open && document.querySelector("#tutorLog").innerText.includes("繁體新聞標題")'));
         assert.ok(await ev('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#tutorPanel").scrollWidth<=document.querySelector("#tutorPanel").clientWidth+1'));
-        await ev('document.querySelector("#nextBtn").click(); document.querySelector("#prevBtn").click()');
+        await ev('document.querySelector("#nextBtn").click(); document.querySelector("#prevBtn").click(); document.querySelector("#tutorToggle").click()');
         await until('document.querySelectorAll(".tutor-citation").length===2 && !document.querySelector("details.tutor-sources").open');
         await ev('document.querySelector("#tutorExplain").click();document.querySelector("#tutorStop").click()');
         await until('document.querySelector("#tutorStatus").textContent.includes("已停止")');
@@ -332,9 +335,11 @@ async function browserChecks(){
         await ev('document.querySelector("#confirmCancelBtn").click()');
         assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"5 轮");
         if(width===320 || width===1440){
-          await ev('document.querySelector("#nextBtn").click();document.querySelector("#tutorHint").click()');
+          await ev('document.querySelector("#nextBtn").click();document.querySelector("#tutorToggle").click();document.querySelector("#tutorHint").click()');
           await until('document.querySelector("#tutorRounds").textContent==="1 轮"');
           await ev('document.querySelector("#prevBtn").click()');
+          assert.ok(await ev('document.querySelector("#tutorPanel").hidden'));
+          await ev('document.querySelector("#tutorToggle").click()');
           assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"5 轮");
           await ev('document.querySelector("#tutorAsk").value="模拟生成时清空";document.querySelector("#tutorSend").click()');
           await until('!document.querySelector("#tutorStop").hidden && document.querySelector("#tutorLog .tutor-assistant:last-child").textContent.includes("本题解析")');
