@@ -1254,13 +1254,16 @@ function loadTutorPanels(key){
   return {};
 }
 
+function saveTutorPanelPreference(state, open){
+  const { panelKey, preferences, questionKey } = state;
+  if(preferences[questionKey]===open) return;
+  preferences[questionKey] = open;
+  try { sessionStorage.setItem(panelKey, JSON.stringify(preferences)); } catch {}
+}
+
 function setQuestionTutorPanel(open, restoreFocus = false){
-  if(tutorState){
-    const { panelKey, preferences, questionKey } = tutorState;
-    if(open) preferences[questionKey] = true;
-    else delete preferences[questionKey];
-    try { sessionStorage.setItem(panelKey, JSON.stringify(preferences)); } catch {}
-  }
+  // 只有本轮实际发起过请求的题才有开合记录。仅打开面板不会建立记录。
+  if(tutorState && typeof tutorState.preferences[tutorState.questionKey]==="boolean") saveTutorPanelPreference(tutorState, open);
   setTutorPanel(open, restoreFocus);
 }
 
@@ -1423,7 +1426,7 @@ function mountTutor(q){
   const key = "tutor-v1/" + location.pathname + "/" + fingerprint;
   // sid 会在续练时用于区分页面，面板状态跟随本轮，不跟着 sid 一起换。
   const roundId = session.tutorRoundId ||= session.sid || newSid();
-  const panelKey = "tutor-panels-v2/" + location.pathname + "/" + roundId;
+  const panelKey = "tutor-panels-v3/" + location.pathname + "/" + roundId;
   const preferences = session.tutorPanels ??= loadTutorPanels(panelKey);
   const questionKey = q.id + "/" + fingerprint;
   let history = [];
@@ -1532,6 +1535,7 @@ function mountTutor(q){
   async function ask(turn, fromComposer = false){
     if(state.request || state !== tutorState || $("tutorPanel").hidden || $("tutorUnlock").open) return;
     const controller = state.request = new AbortController();
+    saveTutorPanelPreference(state, true);
     const isCurrent = () => state === tutorState && state.request === controller;
     if(fromComposer) askInput.value = "";
     turn.answer?.el.remove();

@@ -164,6 +164,9 @@ async function browserChecks(){
         }
         if(width<=390) await ev('TikuSync.client.active=()=>true;Object.defineProperty(TikuSync.client,"code",{value:"two-device-sync"})');
         await ev('document.querySelector("#startBtn").click();document.querySelector("#tutorToggle").click()');
+        await ev('document.querySelector("#tutorAskForm").requestSubmit();document.querySelector("#nextBtn").click();document.querySelector("#prevBtn").click()');
+        assert.ok(await ev('document.querySelector("#tutorPanel").hidden'), '空白提交不应让面板在回看时展开');
+        await ev('document.querySelector("#tutorToggle").click()');
         assert.ok(await ev("document.documentElement.scrollWidth<=innerWidth"));
         assert.equal(await ev('document.querySelector("#tutorPanel").parentElement.id'),width>=1440?"tutorDock":"tutorInline");
         assert.ok(await ev('!document.querySelector("#tutorUnlockOpen") && !document.querySelector("#tutorUnlock").open'));
@@ -369,6 +372,9 @@ async function browserChecks(){
           assert.ok(await ev('document.querySelector("#tutorPanel").hidden'), '重新练习时已有对话也应保持收起');
           await ev('document.querySelector("#tutorToggle").click()');
           assert.ok(await ev('document.querySelector("#tutorLog").textContent.includes("本题解析")'), '手动展开仍可读到已有对话');
+          await ev('document.querySelector("#nextBtn").click();document.querySelector("#prevBtn").click()');
+          assert.ok(await ev('document.querySelector("#tutorPanel").hidden'), '本轮只打开面板查看旧对话，回看时仍收起');
+          await ev('document.querySelector("#tutorToggle").click()');
           await ev('document.querySelector("#tutorHint").click()');
           await until('document.querySelector("#tutorStop").hidden && !document.querySelector("#tutorUnlock").open');
           assert.equal(observed.length,callsBefore+1);
@@ -380,6 +386,11 @@ async function browserChecks(){
             assert.ok(await ev('!document.querySelector("#tutorLog").textContent.includes("Load failed")'));
           }
           assert.ok(await ev('document.querySelector("#tutorLog .tutor-row:last-child").textContent.includes("已收到的回答片段")'));
+          await ev('document.querySelector("#nextBtn").click();document.querySelector("#tutorToggle").click();document.querySelector("#tutorAsk").value="模拟未连通";document.querySelector("#tutorSend").click()');
+          await until('document.querySelector("#tutorLog [role=alert]")?.textContent.includes("未能连接 AI 服务")');
+          assert.equal(await ev('document.querySelector("#tutorRounds").textContent'),"0 轮");
+          await ev('document.querySelector("#nextBtn").click();document.querySelector("#prevBtn").click()');
+          assert.ok(await ev('!document.querySelector("#tutorPanel").hidden'), '实际发起过请求，未收到完整回答也保留展开状态');
         }
         console.log(width+"px 助教布局、编辑、轮数、清空、易错总结和既有流程通过");
       } finally {c.close();}

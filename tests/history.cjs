@@ -36,7 +36,7 @@ async function runHistory(BASE, ok) {
         await press('#markGoDunno');
         assert.equal(await c.ev('__quiz.session.queue.length'), 1);
       });
-      await check('助教在继续本轮时恢复，重新开始后各题默认收起', async () => {
+      await check('只点开或只写草稿的助教回看时收起', async () => {
         await c.goto(BASE + 'computer-graphics/');
         await press('#startBtn');
         await press('#tutorToggle');
@@ -45,14 +45,16 @@ async function runHistory(BASE, ok) {
         await press('#nextBtn');
         assert.equal(await c.ev('document.querySelector("#tutorToggle").getAttribute("aria-expanded")'), 'false');
         await press('#prevBtn');
-        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false);
-        await press('#tutorClose');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '只点开助教，回看应收起');
+        await press('#tutorToggle');
+        await c.ev('document.querySelector("#tutorAsk").value = "只写草稿"');
         await press('#nextBtn');
         await press('#tutorToggle');
         await press('#prevBtn');
         assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true);
         await press('#nextBtn');
-        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false);
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true);
+        await press('#tutorToggle');
         await press('#overviewLink');
         await sleep(350);
         await press('#ovContent [data-idx="3"]');
@@ -64,7 +66,7 @@ async function runHistory(BASE, ok) {
         assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true);
         await press('#prevBtn');
         await press('#prevBtn');
-        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), false, '刷新后继续本轮，应恢复第 2 题展开');
+        assert.equal(await c.ev('document.querySelector("#tutorPanel").hidden'), true, '刷新后继续本轮，只打开未发送的题也应收起');
         await press('#prevBtn');
         await press('#tutorToggle');
         await press('nav [data-screen="home"]');
