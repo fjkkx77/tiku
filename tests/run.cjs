@@ -85,7 +85,7 @@ function serve() {
         && document.getElementById("answerBox").textContent.includes("自评答错");
       return {bySource, groups:groups.map(el=>el.textContent), hiddenBefore, preview, saved, record};
     })()`);
-    ok(r.bySource && r.groups.join('|') === '一、判断题（100题）|二、单选题（100题）|三、填空题（50题）|四、简答题（50题）' &&
+    ok(r.bySource && r.groups.join('|') === '一、判断题（100题）|二、单选题（109题）|三、填空题（50题）|四、简答题（50题）' &&
       r.hiddenBefore && r.preview && r.saved && !r.record.allCorrect && r.record.userInputs[0] === '第一点\n第二点',
       'AIGC：原卷顺序、四类总览、简答题参考答案与解析、自评及多行作答回读', r);
     await fresh('computer-graphics/');
@@ -99,25 +99,27 @@ function serve() {
       return {headers, numbers, idx:Q.session.idx, tag:document.querySelector(".q-tag").textContent,
         blanks:document.querySelectorAll(".qcard [contenteditable]").length};
     })()`);
-    ok(JSON.stringify(r.headers) === JSON.stringify(['一、单选题（64题）', '二、填空题（30题）', '三、编程题（4题）']) &&
-      r.numbers.join(',') === '95,96,97,98' && r.idx === 95 && r.tag === '编程题' && r.blanks === 7,
-      '计算机图形学：编程题单独分组，总览跳到第96题后仍可填七个代码空', r);
+    ok(JSON.stringify(r.headers) === JSON.stringify(['一、单选题（67题）', '二、填空题（35题）', '三、编程题（4题）']) &&
+      r.numbers.join(',') === '103,104,105,106' && r.idx === 103 && r.tag === '编程题' && r.blanks === 7,
+      '计算机图形学：编程题单独分组，从总览打开第二道编程题仍可填七个代码空', r);
     r = await c.ev(`(()=>{
       const Q=__quiz, byId=id=>document.getElementById(id);
       const drafts = [];
+      const codeFillQuestions = QUESTIONS.filter(q=>q.cat==="编程题" && q.type==="blank");
+      const codeWritingStart = Q.session.queue.findIndex(q=>q.codeWriting);
       const checks = [0,1].map(i=>{
         Q.openOverview();
-        document.querySelector('.ov-item[data-idx="'+(96+i)+'"]').click();
+        document.querySelector('.ov-item[data-idx="'+(codeWritingStart+i)+'"]').click();
         const input = document.querySelector('.code-writing-input');
         if(!input) return {missing:true};
         const blank = !input.value && !byId('qCode').textContent.trim() && !byId('answerBox').textContent.trim();
-        const source = QUESTIONS[94+i]; let cursor = 0;
+        const source = codeFillQuestions[i]; let cursor = 0;
         const expected = source.code.replace(/\\{\\{\\}\\}/g,()=>source.ans[cursor++]);
         input.value = i ? expected.replace('GREEN','BLUE').replace('WHITE','BLACK') : expected.replace('main()','main ( )').replace(/\\n/g,'  \\n\\t');
         drafts.push(input.value);
         byId('checkBtn').click();
         const reference = [...byId('answerBox').querySelectorAll('pre code')].at(-1)?.textContent;
-        const answer = Q.session.answers[96+i];
+        const answer = Q.session.answers[codeWritingStart+i];
         Q.renderQuestion();
         const marks = cls=>[...byId('answerBox').querySelectorAll('code mark.'+cls)].map(node=>node.textContent);
         return {blank, reference:reference===expected, correct:answer?.allCorrect, saved:answer?.userInputs[0]===drafts[i],
@@ -131,7 +133,7 @@ function serve() {
     ok(r.checks.every(x=>x.blank && x.reference && x.automatic && x.saved) && r.checks[0].correct &&
       r.checks[1].correct===false && r.checks[1].extra.join(',')==='BLACK,BLUE' &&
       r.checks[1].missing.join(',')==='WHITE,GREEN' && r.reviewed && r.wrongbook,
-      '图形学第97和98题：按原代码判对错，标出多处差异，并按原格式回看', r);
+      '图形学两道完整编写题：按原代码判对错，标出多处差异，并按原格式回看', r);
     r = await c.ev(`(()=>{
       const q = QUESTIONS[96], ref = q.ans[0];
       const grade = code=>__quiz.gradeQuestion(q,[code]).allCorrect;
@@ -192,7 +194,7 @@ function serve() {
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{document.querySelector('input[value="random"]').checked=true;${start}
       const cats = Q.session.queue.map(q=>q.cat);
-      return [cats.slice(0,64), cats.slice(64,94), cats.slice(94)].map(group=>[...new Set(group)]);
+      return [cats.slice(0,67), cats.slice(67,102), cats.slice(102)].map(group=>[...new Set(group)]);
     })()`);
     ok(JSON.stringify(r) === JSON.stringify([['选择题'], ['填空题'], ['编程题']]),
       '计算机图形学：随机顺序只在各题型内打乱', r);

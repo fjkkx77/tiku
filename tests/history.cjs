@@ -125,7 +125,7 @@ async function runHistory(BASE, ok) {
         await press('nav [data-screen="history"]');
         assert.equal(await c.ev('document.querySelectorAll("#historyList button").length'), 2);
         await press('#historyList button');
-        assert.match(await c.ev('document.querySelector("#historyDetailStats").textContent'), /98总题数3已答95未答/);
+        assert.match(await c.ev('document.querySelector("#historyDetailStats").textContent'), /106总题数3已答103未答/);
         const summary = type => `#historyDetailStats button[data-filter="${type}"]`;
         assert.ok(await c.ev(`[...document.querySelectorAll('#historyDetailStats button')].length===3 &&
           [...document.querySelectorAll('#historyDetailStats button')].every(button=>button.getBoundingClientRect().height>=44)`), '三项统计要有足够大的点击入口');
