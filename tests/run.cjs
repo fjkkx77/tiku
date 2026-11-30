@@ -104,8 +104,8 @@ function serve() {
       '计算机图形学：编程题单独分组，总览跳到第96题后仍可填七个代码空', r);
     r = await c.ev(`(()=>{
       const Q=__quiz, byId=id=>document.getElementById(id);
-      const drafts = ['#include <graphics.h>\\nint main(void) {\\n    return 0;\\n}', 'int main(void) {\\n    return 1;\\n}'];
-      const checks = drafts.map((written,i)=>{
+      const drafts = [];
+      const checks = [0,1].map(i=>{
         Q.openOverview();
         document.querySelector('.ov-item[data-idx="'+(96+i)+'"]').click();
         const input = document.querySelector('.code-writing-input');
@@ -113,20 +113,33 @@ function serve() {
         const blank = !input.value && !byId('qCode').textContent.trim() && !byId('answerBox').textContent.trim();
         const source = QUESTIONS[94+i]; let cursor = 0;
         const expected = source.code.replace(/\\{\\{\\}\\}/g,()=>source.ans[cursor++]);
-        input.value = written;
+        input.value = i ? expected.replace('GREEN','BLUE') : expected.replace('main()','main ( )').replace(/\\n/g,'  \\n\\t');
+        drafts.push(input.value);
         byId('checkBtn').click();
         const reference = byId('answerBox').querySelector('pre code')?.textContent;
-        const waits = !Q.session.answers[96+i];
-        byId('answerBox').querySelector('[data-essay="'+(i ? 'right' : 'wrong')+'"]').click();
-        return {blank, reference:reference===expected, waits, saved:Q.session.answers[96+i].userInputs[0]===written};
+        const answer = Q.session.answers[96+i];
+        Q.renderQuestion();
+        const diff = byId('answerBox').querySelector('.code-difference')?.textContent;
+        return {blank, reference:reference===expected, correct:answer?.allCorrect, saved:answer?.userInputs[0]===drafts[i],
+          automatic:answer?.codeCompared && !byId('answerBox').querySelector('[data-essay]'), diff};
       });
       Q.finishQuiz(); byId('resWrongBox').click();
       const reviewed = [...byId('resultListBody').querySelectorAll('pre code')].map(node=>node.textContent);
       Q.showScreen('wrongbook');
-      return {checks, reviewed:reviewed[0]===drafts[0] && !!reviewed[1], wrongbook:!!document.querySelector('#wrongbookList pre code')};
+      return {checks, reviewed:reviewed[0]===drafts[1] && !!reviewed[1], wrongbook:!!document.querySelector('#wrongbookList pre code')};
     })()`);
-    ok(r.checks.every(x=>x.blank && x.reference && x.waits && x.saved) && r.reviewed && r.wrongbook,
-      '图形学第97和98题：从空白编辑器写代码、展开原题完整参考、自评并按原格式回看', r);
+    ok(r.checks.every(x=>x.blank && x.reference && x.automatic && x.saved) && r.checks[0].correct &&
+      r.checks[1].correct===false && /GREEN.*BLUE/.test(r.checks[1].diff) && r.reviewed && r.wrongbook,
+      '图形学第97和98题：按老师的原代码自动判对错、指出首处差异、按原格式回看', r);
+    r = await c.ev(`(()=>{
+      const q = QUESTIONS[96], ref = q.ans[0];
+      const grade = code=>__quiz.gradeQuestion(q,[code]).allCorrect;
+      return {format:grade(ref.replace('#include ', '# include  ').replace(/\\n/g,'\\r\\n\\t').replace('float x0','float  x0').replace('保证 t','保证t')),
+        changed:[ref.replace('50,','51,'), ref.replace('float x0','floatx0'), ref.replace('n=30','n=3 0'),
+          ref.replace('i++','i+ +'), ref.replace('""','" "'), ref.replace('graphics.h','graphics .h'),
+          ref.replace(/\\nmain/,' main'), ref.replace('保证','保障'), ref+';'].map(grade)};
+    })()`);
+    ok(r.format && r.changed.every(result=>!result), '参考代码核对：接受排版空白，检测标识符、数值、运算符、引号内容、头文件和注释变化', r);
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{ ${start}
       const [first, second] = Q.session.queue;
@@ -134,8 +147,11 @@ function serve() {
         document.getElementById("overviewLink").click();
         const tile = document.querySelector('.ov-item[data-idx="'+Q.session.idx+'"]');
         const style = getComputedStyle(tile);
+        const badge = tile.querySelector('.ov-current-badge'), number = tile.querySelector('.ov-num');
         const state = {current:tile.getAttribute("aria-current"), marked:document.querySelectorAll('.ov-item[aria-current]').length,
-          outline:style.outlineStyle, color:style.color, label:document.getElementById("ovCurrent")?.textContent};
+          outline:style.outlineWidth, color:style.color, label:document.getElementById("ovCurrent")?.textContent,
+          badge:badge?.textContent, clear:badge?.getBoundingClientRect().bottom <= number.getBoundingClientRect().top,
+          animate:getComputedStyle(tile, '::after').animationName === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'ovCurrentPulse')};
         document.getElementById("ovBackBtn").click();
         return state;
       };
@@ -150,9 +166,9 @@ function serve() {
       return {wrong, right, unanswered:inspect()};
     })()`);
     ok(Object.values(r).every((state, i)=>state.current === 'step' && state.marked === 1 &&
-      state.outline === 'solid' && state.label === `当前第 ${i+1} 题`) &&
+      state.outline === '3px' && state.badge === '当前' && state.clear && state.animate && state.label === `当前第 ${i+1} 题`) &&
       r.wrong.color === 'rgb(185, 28, 28)' && r.right.color === 'rgb(21, 128, 61)',
-      '题目总览：当前题有独立蓝框，答对答错仍保留各自的颜色', r);
+      '题目总览：当前题有独立蓝框、标签和光圈动效，题号和对错色保持清楚', r);
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{document.querySelector('input[value="random"]').checked=true;${start}
       const cats = Q.session.queue.map(q=>q.cat);

@@ -546,7 +546,32 @@ function markWords(text, keep, cls){
   }
   return out + esc(s.slice(last));
 }
+// 按老师的源码核对。词元之间的空白可变，字符串、头文件名及 C 的词元边界保留。
+const CODE_TOKENS = new RegExp([
+  String.raw`^[^\S\n]*#[ \t]*include[ \t]*(?<header><[^>\n]+>|"[^"\n]*")[ \t]*(?=\n|$)`,
+  String.raw`(?<comment>//[^\n]*|/\*[\s\S]*?\*/)`,
+  String.raw`(?:u8|[LuU])?"(?:\\[^\n]|[^"\\\n])*"|(?:u8|[LuU])?'(?:\\[^\n]|[^'\\\n])*'`,
+  String.raw`[A-Za-z_$][\w$]*|(?:[0-9]|\.[0-9])(?:[eEpP][+-]|[A-Za-z0-9_.])*`,
+  String.raw`%:%:|>>=|<<=|\.\.\.|##|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[*/%+\-&^|]=|<:|:>|<%|%>|%:|[^\s]`
+].join("|"), "gmu");
+function codeTokens(source){
+  return Array.from(source.matchAll(CODE_TOKENS), match=>{
+    const {header, comment} = match.groups;
+    const value = header ? "#include "+header : comment ? comment.replace(/\s/gu, "") : match[0];
+    return { value, text:match[0].trim(), at:match.index };
+  });
+}
+function codeDifference(code, reference){
+  const source = String(code ?? "").replace(/\r\n?/g, "\n");
+  const actual = codeTokens(source), expected = codeTokens(reference.replace(/\r\n?/g, "\n"));
+  const first = expected.findIndex((token,i)=>token.value!==actual[i]?.value);
+  if(first<0 && actual.length===expected.length) return null;
+  const index = first<0 ? expected.length : first;
+  const before = source.slice(0, actual[index]?.at ?? source.length);
+  return {line:before.split("\n").length, column:before.length-before.lastIndexOf("\n"), actual:actual[index]?.text, expected:expected[index]?.text};
+}
 function gradeQuestion(q, userInputs){
+  if(q.codeWriting){ const ok = !codeDifference(userInputs?.[0] || "", ansText(q)); return { allCorrect:ok, assignment:[ok ? 0 : -1] }; }
   if(q.vocab){ const ok = gradeTranslation(q, (userInputs||[])[0]); return { allCorrect: ok, assignment: [ok ? 0 : -1] }; }
   const key = q.ans || [];
   if(q.unordered) return gradeBlanksSet(userInputs, key, q.seq);
@@ -1715,7 +1740,7 @@ function renderQuestion(){
         inp.classList.add(saved.assignment && saved.assignment[i]!==-1 ? "correct" : "wrong");
         inp.disabled = true;
       });
-      if(q.type==="essay") showEssayAnswer(q, saved.allCorrect);
+      if(q.type==="essay") showEssayAnswer(q, saved.allCorrect, saved.codeCompared ? saved.userInputs?.[0] ?? "" : undefined);
       else showAnswerBoxBlank(q, saved.allCorrect, saved.self, saved.userInputs, saved.assignment);
     } else {
       if(Array.isArray(draft)) inputs.forEach((inp,i)=>{ inp.value = draft[i] || ""; });
@@ -1747,7 +1772,7 @@ function renderQuestion(){
     }
   }
   document.querySelectorAll("#qText .reset-size-btn").forEach(b=>{ b.onclick = ()=>{ b.previousElementSibling.style.height = ""; }; });
-  $("checkBtn").textContent = q.codeWriting ? "查看参考代码" : q.type==="essay" ? "查看参考答案" : "提交答案";
+  $("checkBtn").textContent = q.codeWriting ? "提交代码" : q.type==="essay" ? "查看参考答案" : "提交答案";
   $("checkBtn").hidden = !!saved || showOnly;
   updateNextBtn();
   renderStats();
@@ -1785,10 +1810,14 @@ function explanationHtml(q){
   return q.explanation ? `<div class="source-explanation"><b>答案解析：</b>${esc(q.explanation)}</div>` : "";
 }
 function codeAnswerHtml(text){ return `<pre class="code-answer"><code>${esc(text)}</code></pre>`; }
-function showEssayAnswer(q, allCorrect){
+function showEssayAnswer(q, allCorrect, comparedCode){
   const box = $("answerBox");
   box.className = "answer-box show " + (allCorrect === false ? "wrong" : "right");
-  box.innerHTML = (allCorrect === undefined ? "" : `<div>${allCorrect ? "✔ 自评答对" : "✘ 自评答错"}</div>`)
+  const checked = comparedCode!==undefined;
+  const diff = checked && !allCorrect ? codeDifference(comparedCode, ansText(q)) : null;
+  const verdict = checked ? (allCorrect ? "✔ 与老师的参考代码一致" : "✘ 与老师的参考代码有差异") : (allCorrect ? "✔ 自评答对" : "✘ 自评答错");
+  const location = diff ? `<div class="code-difference">第 ${diff.line} 行、第 ${diff.column} 列附近首次不同。<br>老师写的是 ${diff.expected ? `<code>${esc(diff.expected)}</code>` : "代码到此结束"}，你这里${diff.actual ? `写的是 <code>${esc(diff.actual)}</code>` : "还没写到"}。</div>` : "";
+  box.innerHTML = (allCorrect === undefined ? "" : `<div>${verdict}</div>`) + location
     + (q.codeWriting ? `<div><b>参考代码</b>${codeAnswerHtml(ansText(q))}</div>` : `<div class="source-reference"><b>参考答案：</b>${esc(ansText(q))}</div>`) + explanationHtml(q);
 }
 function showAnswerBoxMcq(q, allCorrect, userOpt){
@@ -1831,7 +1860,7 @@ function submitAnswer(){
     const userInputs = inputs.map(inp=>inp.value);
     if(inputs.includes(document.activeElement)) document.activeElement.blur();   // 横线空锁住时焦点不会自己走（不像 <input disabled>），先收键盘
     inputs.forEach(inp=>{ inp.disabled = true; });
-    if(q.type==="essay"){
+    if(q.type==="essay" && !q.codeWriting){
       keepDraft();
       saveProgress();
       showEssayAnswer(q);
@@ -1849,8 +1878,10 @@ function submitAnswer(){
     }
     const g = gradeQuestion(q, userInputs);
     inputs.forEach((inp,i)=>{ inp.classList.add(g.assignment[i]!==-1 ? "correct" : "wrong"); });
-    showAnswerBoxBlank(q, g.allCorrect, false, userInputs, g.assignment);
+    if(q.codeWriting) showEssayAnswer(q, g.allCorrect, userInputs[0] || "");
+    else showAnswerBoxBlank(q, g.allCorrect, false, userInputs, g.assignment);
     record = { allCorrect: g.allCorrect, userInputs, assignment: g.assignment };
+    if(q.codeWriting) record.codeCompared = true;
   }
   recordAnswer(q, record);
 }
@@ -1902,8 +1933,8 @@ function renderOverviewGrid(indices, withSub){
   return `<div class="ov-grid">` + indices.map((i,local)=>{
     const a = session.answers[i];
     const status = a ? (a.allCorrect ? " right" : " wrong") : "";
-    const current = i===session.idx ? ' aria-current="step"' : "";
-    return `<button type="button" class="ov-item${status}" data-idx="${i}"${current}><span class="ov-num">${i+1}</span>${withSub ? `<span class="ov-sub">·${local+1}</span>` : ""}</button>`;
+    const current = i===session.idx;
+    return `<button type="button" class="ov-item${status}" data-idx="${i}"${current ? ' aria-current="step"' : ""}>${current ? '<span class="ov-current-badge" aria-hidden="true">当前</span>' : ""}<span class="ov-num">${i+1}</span>${withSub ? `<span class="ov-sub">·${local+1}</span>` : ""}</button>`;
   }).join("") + `</div>`;
 }
 function renderOverview(){
