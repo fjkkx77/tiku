@@ -523,18 +523,28 @@ function gradeTranslation(q, text){
   const u = transTokens(text).join(" ");
   return !!u && transRefs(q).some(r=>transTokens(r).join(" ")===u);
 }
-// 最长公共子序列：标出你多写/写错的词（mine）和参考译文里你没写到的词（ref）
-function transDiff(mine, ref){
-  const a = transTokens(mine), b = transTokens(ref), n = a.length, m = b.length;
-  const L = Array.from({length:n+1}, ()=>new Array(m+1).fill(0));
-  for(let i=n-1;i>=0;i--) for(let j=m-1;j>=0;j--) L[i][j] = a[i]===b[j] ? L[i+1][j+1]+1 : Math.max(L[i+1][j], L[i][j+1]);
+// 最长公共子序列：保留两边顺序相同的词或代码片段。只保留两行长度和每格的对齐方向。
+function orderedDiff(a, b){
+  const n = a.length, m = b.length;
+  const directions = new Uint8Array(n*m);
+  let next = new Uint32Array(m+1), row = new Uint32Array(m+1);
+  for(let i=n-1;i>=0;i--){
+    for(let j=m-1;j>=0;j--){
+      if(a[i]===b[j]){ row[j] = next[j+1]+1; directions[i*m+j] = 1; }
+      else if(next[j]>=row[j+1]){ row[j] = next[j]; directions[i*m+j] = 2; }
+      else row[j] = row[j+1];
+    }
+    [next,row] = [row,next];
+  }
   const keepA = new Array(n).fill(false), keepB = new Array(m).fill(false);
   for(let i=0,j=0; i<n && j<m;){
-    if(a[i]===b[j]){ keepA[i]=keepB[j]=true; i++; j++; }
-    else if(L[i+1][j] >= L[i][j+1]) i++; else j++;
+    const direction = directions[i*m+j];
+    if(direction===1){ keepA[i]=keepB[j]=true; i++; j++; }
+    else if(direction===2) i++; else j++;
   }
-  return { keepA, keepB, common: L[0][0] };
+  return { keepA, keepB, common:next[0] };
 }
+function transDiff(mine, ref){ return orderedDiff(transTokens(mine), transTokens(ref)); }
 // 原样显示（保留标点），只把 keep[k] 为 false 的第 k 个词包上标记
 function markWords(text, keep, cls){
   let k = 0, out = "", last = 0, m;
@@ -546,32 +556,33 @@ function markWords(text, keep, cls){
   }
   return out + esc(s.slice(last));
 }
-// 按老师的源码核对。词元之间的空白可变，字符串、头文件名及 C 的词元边界保留。
+// 按老师的源码核对。排版空白可变，字符串、头文件名及 C 的词元边界保留。
 const CODE_TOKENS = new RegExp([
-  String.raw`^[^\S\n]*#[ \t]*include[ \t]*(?<header><[^>\n]+>|"[^"\n]*")[ \t]*(?=\n|$)`,
-  String.raw`(?<comment>//[^\n]*|/\*[\s\S]*?\*/)`,
+  String.raw`#\s*include\s*(?<header><[^>\n]+>|"[^"\n]*")`,
+  String.raw`(?<comment>//[^\n]*|/\*[\s\S]*?(?:\*/|(?![\s\S])))`,
   String.raw`(?:u8|[LuU])?"(?:\\[^\n]|[^"\\\n])*"|(?:u8|[LuU])?'(?:\\[^\n]|[^'\\\n])*'`,
   String.raw`[A-Za-z_$][\w$]*|(?:[0-9]|\.[0-9])(?:[eEpP][+-]|[A-Za-z0-9_.])*`,
   String.raw`%:%:|>>=|<<=|\.\.\.|##|->|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||[*/%+\-&^|]=|<:|:>|<%|%>|%:|[^\s]`
-].join("|"), "gmu");
+].join("|"), "gu");
+function codeSource(value){ return String(value ?? "").replace(/\r\n?/g, "\n"); }
 function codeTokens(source){
-  return Array.from(source.matchAll(CODE_TOKENS), match=>{
+  const tokens = [];
+  for(const match of source.matchAll(CODE_TOKENS)){
     const {header, comment} = match.groups;
-    const value = header ? "#include "+header : comment ? comment.replace(/\s/gu, "") : match[0];
-    return { value, text:match[0].trim(), at:match.index };
-  });
-}
-function codeDifference(code, reference){
-  const source = String(code ?? "").replace(/\r\n?/g, "\n");
-  const actual = codeTokens(source), expected = codeTokens(reference.replace(/\r\n?/g, "\n"));
-  const first = expected.findIndex((token,i)=>token.value!==actual[i]?.value);
-  if(first<0 && actual.length===expected.length) return null;
-  const index = first<0 ? expected.length : first;
-  const before = source.slice(0, actual[index]?.at ?? source.length);
-  return {line:before.split("\n").length, column:before.length-before.lastIndexOf("\n"), actual:actual[index]?.text, expected:expected[index]?.text};
+    const start = match.index, end = start+match[0].length;
+    if(header){
+      const keyword = start+match[0].indexOf("include");
+      tokens.push({value:"#",start,end:start+1}, {value:"include",start:keyword,end:keyword+7}, {value:header,start:end-header.length,end});
+    } else tokens.push({value:comment ? comment.replace(/\s/gu, "") : match[0],start,end});
+  }
+  return tokens;
 }
 function gradeQuestion(q, userInputs){
-  if(q.codeWriting){ const ok = !codeDifference(userInputs?.[0] || "", ansText(q)); return { allCorrect:ok, assignment:[ok ? 0 : -1] }; }
+  if(q.codeWriting){
+    const actual = codeTokens(codeSource(userInputs?.[0])), expected = codeTokens(codeSource(ansText(q)));
+    const ok = actual.length===expected.length && expected.every((token,i)=>token.value===actual[i].value);
+    return { allCorrect:ok, assignment:[ok ? 0 : -1] };
+  }
   if(q.vocab){ const ok = gradeTranslation(q, (userInputs||[])[0]); return { allCorrect: ok, assignment: [ok ? 0 : -1] }; }
   const key = q.ans || [];
   if(q.unordered) return gradeBlanksSet(userInputs, key, q.seq);
@@ -1809,16 +1820,43 @@ function updateNextBtn(){
 function explanationHtml(q){
   return q.explanation ? `<div class="source-explanation"><b>答案解析：</b>${esc(q.explanation)}</div>` : "";
 }
-function codeAnswerHtml(text){ return `<pre class="code-answer"><code>${esc(text)}</code></pre>`; }
+function codeAnswerHtml(text, tokens=[], keep=[], cls){
+  const source = String(text ?? "");
+  let before = 0, html = "";
+  for(let i=0;i<tokens.length;i++){
+    if(keep[i]) continue;
+    const start = tokens[i].start;
+    let end = tokens[i].end;
+    // 同一行连续漏写或多写的片段合在一起，换行和缩进仍按原文显示。
+    while(i+1<tokens.length && !keep[i+1] && !source.slice(end,tokens[i+1].start).includes("\n")) end = tokens[++i].end;
+    html += esc(source.slice(before,start)) + `<mark class="${cls}">${esc(source.slice(start,end))}</mark>`;
+    before = end;
+  }
+  return `<pre class="code-answer"><code>${html+esc(source.slice(before))}</code></pre>`;
+}
+function codeComparisonHtml(input, reference){
+  const mine = codeSource(input), ref = codeSource(reference);
+  const actual = codeTokens(mine), expected = codeTokens(ref);
+  const {keepA, keepB, common} = orderedDiff(actual.map(t=>t.value),expected.map(t=>t.value));
+  const legend = common===actual.length && common===expected.length
+    ? "按当前规则核对，两份代码一致。"
+    : '<mark class="tw-extra">红色</mark> 多写或写错的内容　<mark class="tw-miss">黄底</mark> 漏写或应改成的内容';
+  return `<div class="code-comparison">
+    <div><b>你的代码</b>${mine.trim() ? codeAnswerHtml(mine,actual,keepA,"tw-extra") : '<div class="code-empty">（未填写）</div>'}</div>
+    <div><b>参考代码</b>${codeAnswerHtml(ref,expected,keepB,"tw-miss")}</div>
+    <div class="trans-legend">${legend}</div>
+  </div>`;
+}
 function showEssayAnswer(q, allCorrect, comparedCode){
   const box = $("answerBox");
   box.className = "answer-box show " + (allCorrect === false ? "wrong" : "right");
   const checked = comparedCode!==undefined;
-  const diff = checked && !allCorrect ? codeDifference(comparedCode, ansText(q)) : null;
   const verdict = checked ? (allCorrect ? "✔ 与老师的参考代码一致" : "✘ 与老师的参考代码有差异") : (allCorrect ? "✔ 自评答对" : "✘ 自评答错");
-  const location = diff ? `<div class="code-difference">第 ${diff.line} 行、第 ${diff.column} 列附近首次不同。<br>老师写的是 ${diff.expected ? `<code>${esc(diff.expected)}</code>` : "代码到此结束"}，你这里${diff.actual ? `写的是 <code>${esc(diff.actual)}</code>` : "还没写到"}。</div>` : "";
-  box.innerHTML = (allCorrect === undefined ? "" : `<div>${verdict}</div>`) + location
-    + (q.codeWriting ? `<div><b>参考代码</b>${codeAnswerHtml(ansText(q))}</div>` : `<div class="source-reference"><b>参考答案：</b>${esc(ansText(q))}</div>`) + explanationHtml(q);
+  const reference = ansText(q);
+  const response = checked && !allCorrect ? codeComparisonHtml(comparedCode,reference)
+    : q.codeWriting ? `<div><b>参考代码</b>${codeAnswerHtml(reference)}</div>`
+    : `<div class="source-reference"><b>参考答案：</b>${esc(reference)}</div>`;
+  box.innerHTML = (allCorrect === undefined ? "" : `<div>${verdict}</div>`) + response + explanationHtml(q);
 }
 function showAnswerBoxMcq(q, allCorrect, userOpt){
   const box = $("answerBox");
@@ -2065,6 +2103,7 @@ function reviewItem(q,a,label=""){
   const question = q ? esc(plainText(q, numbered)) : "题库已更新，原题内容无法对照。";
   const inputs = a?.userInputs || [];
   if(q?.codeWriting){
+    if(a?.allCorrect===false) return `<div class="review-item">${header}<div class="qtext">${question}</div>${codeComparisonHtml(inputs[0],ansText(q))}${explanationHtml(q)}</div>`;
     const yours = a ? `<div class="your-ans">你的代码${codeAnswerHtml(inputs[0] || "（未填写）")}</div>` : "";
     return `<div class="review-item">${header}<div class="qtext">${question}</div>${yours}<div class="correct-ans-line">参考代码${codeAnswerHtml(ansText(q))}</div>${explanationHtml(q)}</div>`;
   }

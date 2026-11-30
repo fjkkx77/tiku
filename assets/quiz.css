@@ -43,8 +43,9 @@ main{flex:1;padding:14px;}
 .trans-area.code-writing-input,.code-answer{font-family:Consolas,"SFMono-Regular",monospace;}
 .trans-area.code-writing-input{tab-size:4;line-height:1.5;}
 .code-answer{max-width:100%;margin:6px 0;padding:10px;border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;}
-.code-difference{margin:4px 0 8px;overflow-wrap:anywhere;}
-.code-difference code{white-space:pre-wrap;}
+.code-comparison{margin-top:8px;color:var(--text);}
+.code-comparison>div+div{margin-top:8px;}
+.code-empty{padding:4px 0;color:var(--muted);}
 .mode-row{display:flex;gap:10px;margin:10px 0;}
 .mode-row label{flex:1;border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center;font-size:13px;cursor:pointer;}
 .mode-row input{margin-right:4px;}
@@ -355,9 +356,9 @@ body.reciting .answer-box .correct-ans{color:var(--primary-dark);}
 .answer-box .trans-line{margin-top:6px;line-height:1.7;color:var(--text);word-break:break-word;}
 .answer-box .trans-line .real{font-weight:600;}
 .answer-box mark{border-radius:3px;padding:0 2px;}
-.answer-box mark.tw-extra{background:#fee2e2;color:#b91c1c;text-decoration:line-through;}
-.answer-box mark.tw-miss{background:#fef08a;color:#713f12;}
-.answer-box .trans-legend{margin-top:6px;font-size:12px;color:var(--muted);line-height:1.8;}
+:is(.answer-box,.code-comparison) mark.tw-extra{background:#fee2e2;color:#b91c1c;text-decoration:line-through;}
+:is(.answer-box,.code-comparison) mark.tw-miss{background:#fef08a;color:#713f12;}
+:is(.answer-box,.code-comparison) .trans-legend{margin-top:6px;font-size:12px;color:var(--muted);line-height:1.8;}
 /* 错题本：按章节筛选、单条移出 */
 .wb-filter{width:100%;font-size:16px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:#fff;color:var(--text);}
 .wb-remove{float:right;border:none;background:none;color:var(--muted);font-size:12px;text-decoration:underline;cursor:pointer;padding:10px 0 10px 12px;margin:-10px 0;}

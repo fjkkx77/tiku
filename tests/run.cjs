@@ -113,33 +113,48 @@ function serve() {
         const blank = !input.value && !byId('qCode').textContent.trim() && !byId('answerBox').textContent.trim();
         const source = QUESTIONS[94+i]; let cursor = 0;
         const expected = source.code.replace(/\\{\\{\\}\\}/g,()=>source.ans[cursor++]);
-        input.value = i ? expected.replace('GREEN','BLUE') : expected.replace('main()','main ( )').replace(/\\n/g,'  \\n\\t');
+        input.value = i ? expected.replace('GREEN','BLUE').replace('WHITE','BLACK') : expected.replace('main()','main ( )').replace(/\\n/g,'  \\n\\t');
         drafts.push(input.value);
         byId('checkBtn').click();
-        const reference = byId('answerBox').querySelector('pre code')?.textContent;
+        const reference = [...byId('answerBox').querySelectorAll('pre code')].at(-1)?.textContent;
         const answer = Q.session.answers[96+i];
         Q.renderQuestion();
-        const diff = byId('answerBox').querySelector('.code-difference')?.textContent;
+        const marks = cls=>[...byId('answerBox').querySelectorAll('code mark.'+cls)].map(node=>node.textContent);
         return {blank, reference:reference===expected, correct:answer?.allCorrect, saved:answer?.userInputs[0]===drafts[i],
-          automatic:answer?.codeCompared && !byId('answerBox').querySelector('[data-essay]'), diff};
+          automatic:answer?.codeCompared && !byId('answerBox').querySelector('[data-essay]'), extra:marks('tw-extra'), missing:marks('tw-miss')};
       });
       Q.finishQuiz(); byId('resWrongBox').click();
       const reviewed = [...byId('resultListBody').querySelectorAll('pre code')].map(node=>node.textContent);
       Q.showScreen('wrongbook');
-      return {checks, reviewed:reviewed[0]===drafts[1] && !!reviewed[1], wrongbook:!!document.querySelector('#wrongbookList pre code')};
+      return {checks, reviewed:reviewed[0]===drafts[1] && !!reviewed[1] && !!byId('resultListBody').querySelector('code .tw-miss'), wrongbook:!!document.querySelector('#wrongbookList pre code')};
     })()`);
     ok(r.checks.every(x=>x.blank && x.reference && x.automatic && x.saved) && r.checks[0].correct &&
-      r.checks[1].correct===false && /GREEN.*BLUE/.test(r.checks[1].diff) && r.reviewed && r.wrongbook,
-      '图形学第97和98题：按老师的原代码自动判对错、指出首处差异、按原格式回看', r);
+      r.checks[1].correct===false && r.checks[1].extra.join(',')==='BLACK,BLUE' &&
+      r.checks[1].missing.join(',')==='WHITE,GREEN' && r.reviewed && r.wrongbook,
+      '图形学第97和98题：按原代码判对错，标出多处差异，并按原格式回看', r);
     r = await c.ev(`(()=>{
       const q = QUESTIONS[96], ref = q.ans[0];
       const grade = code=>__quiz.gradeQuestion(q,[code]).allCorrect;
       return {format:grade(ref.replace('#include ', '# include  ').replace(/\\n/g,'\\r\\n\\t').replace('float x0','float  x0').replace('保证 t','保证t')),
+        sameLine:grade(ref.replace(/\\nmain/,'main')),
         changed:[ref.replace('50,','51,'), ref.replace('float x0','floatx0'), ref.replace('n=30','n=3 0'),
           ref.replace('i++','i+ +'), ref.replace('""','" "'), ref.replace('graphics.h','graphics .h'),
-          ref.replace(/\\nmain/,' main'), ref.replace('保证','保障'), ref+';'].map(grade)};
+          ref.replace('保证','保障'), ref+';'].map(grade)};
     })()`);
-    ok(r.format && r.changed.every(result=>!result), '参考代码核对：接受排版空白，检测标识符、数值、运算符、引号内容、头文件和注释变化', r);
+    ok(r.format && r.sameLine && r.changed.every(result=>!result), '参考代码核对：接受排版空白，检测标识符、数值、运算符、引号内容、头文件和注释变化', r);
+    r = await c.ev(`(async()=>{
+      const Q=__quiz;
+      await Q.startQuiz([QUESTIONS[96]],'代码对照复现',false);
+      const input=document.querySelector('.code-writing-input');
+      input.value='#include <graphics.h>main()';
+      document.getElementById('checkBtn').click();
+      const [mine,ref]=document.querySelectorAll('#answerBox pre code');
+      return {wrong:Q.session.answers[0]?.allCorrect===false, mine:mine?.textContent,
+        extra:mine?.querySelectorAll('.tw-extra').length, firstMissing:ref?.querySelector('.tw-miss')?.textContent,
+        reference:ref?.textContent===QUESTIONS[96].ans[0]};
+    })()`);
+    ok(r.wrong && r.mine==='#include <graphics.h>main()' && r.extra===0 && r.firstMissing?.startsWith('{') && r.reference,
+      '图形学截图复现：已写的头文件和 main() 对齐，黄底从后面未写的函数体开始', r);
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{ ${start}
       const [first, second] = Q.session.queue;
