@@ -201,7 +201,7 @@ document.body.insertAdjacentHTML("afterbegin", `
     <div class="ov-backdrop" id="ovBackdrop"></div>
     <section class="screen" id="screen-overview">
       <div class="ov-header-row">
-        <div style="font-size:16px;font-weight:bold;">题目总览</div>
+        <div class="ov-heading">题目总览 <span class="ov-current-label" id="ovCurrent"></span></div>
         <span class="ov-close" id="ovCloseBtn" role="button" tabindex="0" aria-label="关闭题目总览">&times;</span>
       </div>
       <div class="ov-legend">
@@ -1872,8 +1872,9 @@ $("ovBackdrop").onclick = closeOverview;
 function renderOverviewGrid(indices, withSub){
   return `<div class="ov-grid">` + indices.map((i,local)=>{
     const a = session.answers[i];
-    let cls = ""; if(i===session.idx) cls += " cur"; if(a) cls += a.allCorrect ? " right" : " wrong";
-    return `<div class="ov-item${cls}" data-idx="${i}"><span class="ov-num">${i+1}</span>${withSub ? `<span class="ov-sub">·${local+1}</span>` : ""}</div>`;
+    const status = a ? (a.allCorrect ? " right" : " wrong") : "";
+    const current = i===session.idx ? ' aria-current="step"' : "";
+    return `<button type="button" class="ov-item${status}" data-idx="${i}"${current}><span class="ov-num">${i+1}</span>${withSub ? `<span class="ov-sub">·${local+1}</span>` : ""}</button>`;
   }).join("") + `</div>`;
 }
 function renderOverview(){
@@ -1882,6 +1883,7 @@ function renderOverview(){
   const sections = [...groups].filter(([, indices])=>indices.length);
   const numbered = sections.length>1;
   const c = $("ovContent");
+  $("ovCurrent").textContent = `当前第 ${session.idx+1} 题`;
   c.innerHTML = sections.map(([name, indices], i)=>{
     const label = numbered ? "一二三四五"[i]+"、"+name : name;
     return `<div class="ov-section-title">${label}（${indices.length}题）</div>` + renderOverviewGrid(indices, numbered);
@@ -1889,7 +1891,7 @@ function renderOverview(){
   c.querySelectorAll(".ov-item").forEach(el=>el.addEventListener("click", ()=>{
     keepDraft(); session.idx = parseInt(el.dataset.idx, 10); closeOverview(); showScreen("quiz"); renderQuestion();
   }));
-  const cur = c.querySelector(".ov-item.cur"); if(cur && cur.scrollIntoView) cur.scrollIntoView({block:"center"});
+  const cur = c.querySelector('.ov-item[aria-current="step"]'); if(cur && cur.scrollIntoView) cur.scrollIntoView({block:"center"});
 }
 
 /* ===================== 结果页 ===================== */

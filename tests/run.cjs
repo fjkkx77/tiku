@@ -103,6 +103,32 @@ function serve() {
       r.numbers.join(',') === '95,96' && r.idx === 95 && r.tag === '编程题' && r.blanks === 7,
       '计算机图形学：编程题单独分组，总览跳到第96题后仍可填七个代码空', r);
     await fresh('computer-graphics/');
+    r = await c.ev(`(async()=>{ ${start}
+      const [first, second] = Q.session.queue;
+      const inspect = () => {
+        document.getElementById("overviewLink").click();
+        const tile = document.querySelector('.ov-item[data-idx="'+Q.session.idx+'"]');
+        const style = getComputedStyle(tile);
+        const state = {current:tile.getAttribute("aria-current"), marked:document.querySelectorAll('.ov-item[aria-current]').length,
+          outline:style.outlineStyle, color:style.color, label:document.getElementById("ovCurrent")?.textContent};
+        document.getElementById("ovBackBtn").click();
+        return state;
+      };
+      Q.pickOption(Object.keys(first.options).find(option=>option!==first.correct));
+      if(!Q.session.answers[0]) Q.submitAnswer();
+      const wrong = inspect();
+      document.getElementById("nextBtn").click();
+      Q.pickOption(second.correct);
+      if(!Q.session.answers[1]) Q.submitAnswer();
+      const right = inspect();
+      document.getElementById("nextBtn").click();
+      return {wrong, right, unanswered:inspect()};
+    })()`);
+    ok(Object.values(r).every((state, i)=>state.current === 'step' && state.marked === 1 &&
+      state.outline === 'solid' && state.label === `当前第 ${i+1} 题`) &&
+      r.wrong.color === 'rgb(185, 28, 28)' && r.right.color === 'rgb(21, 128, 61)',
+      '题目总览：当前题有独立蓝框，答对答错仍保留各自的颜色', r);
+    await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{document.querySelector('input[value="random"]').checked=true;${start}
       const cats = Q.session.queue.map(q=>q.cat);
       return [cats.slice(0,64), cats.slice(64,94), cats.slice(94)].map(group=>[...new Set(group)]);
