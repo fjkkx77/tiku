@@ -148,8 +148,10 @@ function serve() {
         const tile = document.querySelector('.ov-item[data-idx="'+Q.session.idx+'"]');
         const style = getComputedStyle(tile);
         const badge = tile.querySelector('.ov-current-badge'), number = tile.querySelector('.ov-num');
+        const label = document.getElementById("ovCurrent"), labelStyle = getComputedStyle(label);
         const state = {current:tile.getAttribute("aria-current"), marked:document.querySelectorAll('.ov-item[aria-current]').length,
-          outline:style.outlineWidth, color:style.color, label:document.getElementById("ovCurrent")?.textContent,
+          outline:style.outlineWidth, outlineColor:style.outlineColor, color:style.color, fill:style.backgroundColor,
+          label:label.textContent, labelFill:labelStyle.backgroundColor, labelColor:labelStyle.color,
           badge:badge?.textContent, clear:badge?.getBoundingClientRect().bottom <= number.getBoundingClientRect().top,
           animate:getComputedStyle(tile, '::after').animationName === (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'none' : 'ovCurrentPulse')};
         document.getElementById("ovBackBtn").click();
@@ -166,9 +168,12 @@ function serve() {
       return {wrong, right, unanswered:inspect()};
     })()`);
     ok(Object.values(r).every((state, i)=>state.current === 'step' && state.marked === 1 &&
-      state.outline === '3px' && state.badge === '当前' && state.clear && state.animate && state.label === `当前第 ${i+1} 题`) &&
-      r.wrong.color === 'rgb(185, 28, 28)' && r.right.color === 'rgb(21, 128, 61)',
-      '题目总览：当前题有独立蓝框、标签和光圈动效，题号和对错色保持清楚', r);
+      state.outline === '2px' && state.outlineColor === 'rgb(37, 99, 235)' && state.labelColor === state.outlineColor &&
+      state.labelFill === 'rgb(238, 242, 255)' && state.badge === '当前' && state.clear && state.animate && state.label === `当前第 ${i+1} 题`) &&
+      r.wrong.color === 'rgb(185, 28, 28)' && r.wrong.fill === 'rgb(254, 242, 242)' &&
+      r.right.color === 'rgb(21, 128, 61)' && r.right.fill === 'rgb(236, 253, 243)' &&
+      r.unanswered.fill === 'rgb(238, 242, 255)' && r.unanswered.color === r.unanswered.outlineColor,
+      '题目总览：A 版浅蓝底、蓝框与当前标签，答对、答错底色和题号清楚', r);
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{document.querySelector('input[value="random"]').checked=true;${start}
       const cats = Q.session.queue.map(q=>q.cat);
