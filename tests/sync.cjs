@@ -100,7 +100,7 @@ async function runSync(ok) {
     await go(Bd, 'software-engineering/');
     await Bd.ev(`(async()=>{document.getElementById('startBtn').click();await new Promise(r=>setTimeout(r,80));const Q=__quiz;Q.session.idx=0;Q.renderQuestion();
       if(Q.session.queue[0].type==='mcq'){const q=Q.session.queue[0];Q.pickOption(Object.keys(q.options).find(k=>k!==q.correct));}else{document.querySelectorAll('#qText .blank-input').forEach(b=>b.value='错');}
-      Q.submitAnswer();return 1;})()`);
+      Q.submitAnswer();Q.finishQuiz();return 1;})()`);
     await go(Bd, '');
     await Bd.ev(`TikuSync.client.enable(${JSON.stringify(CODE)})`); await sleep(200); await sync(Bd);
     m = await Bd.ev(`({os:loadNames().os,folders:loadFolders().map(f=>f.id).sort(),pin:loadPinned(),sf:loadSubjectFolderMap()['web-design'],
@@ -114,6 +114,25 @@ async function runSync(ok) {
     await go(A, ''); await sync(A);
     m = await A.ev(`({folders:loadFolders().map(f=>f.id).sort(),seWb:Object.keys(JSON.parse(localStorage.getItem('rjgcquiz_wrongbook')||'{}')).length,os:loadNames().os})`);
     ok(JSON.stringify(m.folders) === '["fA","fB"]' && m.seWb >= 1 && m.os === '操作系统A', 'A 再同步：拿到了 B 的文件夹和错题，自己的改名没被 B 的旧名冲掉', m);
+    // 先同步本轮续练，直接退出后要同步清除。答题期间的自动记录无需撤销，因它们还未写入。
+    const round = '直接退出同步测试';
+    const roundState = d=>d.ev(`(()=>{const get=s=>localStorage.getItem('rjgcquiz_'+s);
+      return {progress:JSON.parse(get('progs')||'{}')[${JSON.stringify(round)}]?.answers[0] || null,
+        automatic:['wrongbook','done','marks','history'].map(get)};})()`);
+    const beforeDiscard = await roundState(Bd);
+    await go(A, 'software-engineering/');
+    await A.ev(`(async()=>{const Q=__quiz;await Q.startQuiz([QUESTIONS[1]],${JSON.stringify(round)},false);
+      const q=Q.session.queue[0];if(q.type==='mcq')Q.pickOption(Object.keys(q.options).find(k=>k!==q.correct));
+      else document.querySelectorAll('.blank-input').forEach(b=>b.value='错');Q.submitAnswer();})()`);
+    await sync(A); await sync(Bd);
+    const staged = await roundState(Bd);
+    await A.ev(`(async()=>{document.getElementById('discardQuizBtn').click();document.getElementById('confirmOkBtn').click();await Promise.resolve();})()`);
+    await sync(A); await sync(Bd);
+    const discarded = await roundState(Bd);
+    ok(staged.progress?.pending && !staged.progress.allCorrect && !discarded.progress &&
+      JSON.stringify(staged.automatic)===JSON.stringify(beforeDiscard.automatic) && JSON.stringify(discarded.automatic)===JSON.stringify(beforeDiscard.automatic),
+      '直接退出：另一台设备曾收到续练，被清除后只有旧自动记录', {staged,discarded});
+    await go(A, '');
     // 文件夹套文件夹（2026-11-10）：上级关系就是文件夹上的 parent，跟着文件夹整条同步，同步协议不用改
     await A.ev(`applyFolderMove('fB','fA')`); await sleep(100); await sync(A);
     await go(Bd, ''); await sync(Bd); await sleep(100);

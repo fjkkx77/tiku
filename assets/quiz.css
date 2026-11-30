@@ -39,6 +39,10 @@ main{flex:1;padding:14px;}
 .btn:disabled{opacity:.4;cursor:not-allowed;}
 .btn-row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap;}
 .btn-row .btn{flex:1;}
+.quiz-exit-actions{flex-direction:column;}
+.trans-area.code-writing-input,.code-answer{font-family:Consolas,"SFMono-Regular",monospace;}
+.trans-area.code-writing-input{tab-size:4;line-height:1.5;}
+.code-answer{max-width:100%;margin:6px 0;padding:10px;border-radius:6px;background:var(--bg);color:var(--text);font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4;}
 .mode-row{display:flex;gap:10px;margin:10px 0;}
 .mode-row label{flex:1;border:1px solid var(--border);border-radius:8px;padding:8px;text-align:center;font-size:13px;cursor:pointer;}
 .mode-row input{margin-right:4px;}

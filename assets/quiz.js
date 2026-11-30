@@ -190,8 +190,9 @@ document.body.insertAdjacentHTML("afterbegin", `
         </footer>
       </div>
       <div id="tutorDock"></div>
-      <div class="btn-row">
+      <div class="btn-row quiz-exit-actions">
         <button class="btn gray" id="quitQuizBtn">结束并查看结果</button>
+        <button class="btn secondary" id="discardQuizBtn">直接退出（不保存）</button>
       </div>
       <div class="key-hint">键盘：A–D 或 1–4 选选项 · 回车 提交 / 下一题 · ← → 切题</div>
       </div>
@@ -319,14 +320,38 @@ function toast(msg, ms){
 }
 /* 多设备同步（assets/tiku-sync.js）：存储一改就喊一声，它防抖后上传；没开同步时什么也不做 */
 function syncChanged(key){ if(window.TikuSync) window.TikuSync.changed(key); }
+function warnStorageFailure(){
+  if(saveFailTold) return;
+  saveFailTold = true;
+  toast("⚠️ 浏览器存不进数据了（空间已满或存储被禁用），这次的错题和进度可能没保存。可以清理一下这个浏览器里别的网站数据", 6000);
+}
 function saveJSON(key,val){
   try{ localStorage.setItem(key, JSON.stringify(val)); syncChanged(key); return true; }
-  catch(e){
-    // 存不进去（空间满了 / 存储被禁用）：必须让人知道，否则错题和进度悄悄丢了都不知道。一次打开只提示一回
-    // 用不挡操作的提示条，不用确认弹窗：两者共用一个遮罩，正在问"确定要切换吗"时弹出来会替人把那个问题答成"确定"
-    if(!saveFailTold){ saveFailTold = true; toast("⚠️ 浏览器存不进数据了（空间已满或存储被禁用），这次的错题和进度可能没保存。可以清理一下这个浏览器里别的网站数据", 6000); }
+  catch(e){ warnStorageFailure(); return false; }
+}
+// 一次结束练习会改动多份存储。全部写成后才通知同步，写到一半失败就恢复本次已写的值。
+function savePracticeChanges(changes){
+  const written = [];
+  try{
+    for(const [key, value] of changes){
+      const before = localStorage.getItem(key), after = JSON.stringify(value);
+      if(before===after) continue;
+      localStorage.setItem(key, after);
+      written.push({key, before, after});
+    }
+  }catch(e){
+    for(const {key, before, after} of written.reverse()){
+      try{
+        if(localStorage.getItem(key)!==after) continue;
+        if(before===null) localStorage.removeItem(key);
+        else localStorage.setItem(key, before);
+      }catch(_){ /* 存储不可用时尽力恢复其余键。 */ }
+    }
+    warnStorageFailure();
     return false;
   }
+  written.forEach(({key})=>syncChanged(key));
+  return true;
 }
 // 存储里的东西不一定是我们写的样子（被别的页面写坏、旧版本留下的）：只留认得的，别让一条坏数据把整页弄死
 function cleanWrongbook(w){
@@ -344,12 +369,11 @@ let doneSet = loadJSON(LS_DONE, {}); if(!doneSet || typeof doneSet !== "object" 
    每个页面内存里都有一份错题本/记录，旧页面一保存就会把别的页面刚记的整份冲掉。
    所以：改之前先从存储重新读一遍，在最新的那份上改，再写回去。 */
 function updateWrongbook(fn){ wrongbook = cleanWrongbook(loadJSON(LS_WRONGBOOK, {})); fn(wrongbook); return saveJSON(LS_WRONGBOOK, wrongbook); }
-function updateHistory(fn){ historyList = cleanHistory(loadJSON(LS_HISTORY, [])); fn(historyList); if(historyList.length>100) historyList = historyList.slice(0,100); return saveJSON(LS_HISTORY, historyList); }
 const FP = new Map(Q.map(q=>[q.id, fp(q)]));
 // 从错题本移出过的题记个时间（连对 3 次、手动移出、清空）：导入一份更早的备份时，比这个时间旧的错题不再放回来
 const LS_REMOVED = CFG.prefix+"_wbremoved";
-function markRemoved(ids){ const m = loadJSON(LS_REMOVED, {}); const out = (m && typeof m === "object" && !Array.isArray(m)) ? m : {}; const now = Date.now(); ids.forEach(id=>{ out[id] = now; }); saveJSON(LS_REMOVED, out); }
-function markDone(q){ doneSet = loadJSON(LS_DONE, {}) || {}; if(typeof doneSet !== "object" || Array.isArray(doneSet)) doneSet = {}; doneSet[fp(q)] = 1; saveJSON(LS_DONE, doneSet); saveCatDone(); }
+function removedWith(ids){ const m = loadJSON(LS_REMOVED, {}); const out = (m && typeof m === "object" && !Array.isArray(m)) ? m : {}; const now = Date.now(); ids.forEach(id=>{ out[id] = now; }); return out; }
+function markRemoved(ids){ saveJSON(LS_REMOVED, removedWith(ids)); }
 
 /* 「会 / 不会」标记：按指纹记，{指纹: {s:"know"|"dunno", t:标记时间, c:分类}}。
    c 存下来是给首页 DAY 快捷入口数「这一天不会几个」用的（首页不加载题库） */
@@ -828,14 +852,19 @@ function renderMarkCard(){
 }
 function renderMarkBar(){
   if(!session) return;
-  const m = markOf(currentQ());
-  [["markKnow","know"],["markDunno","dunno"]].forEach(([id, s])=>{ const on = !!m && m.s===s; $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on ? "true" : "false"); });
+  const status = shownMark(markOf(currentQ()), session.answers[session.idx]);
+  [["markKnow","know"],["markDunno","dunno"]].forEach(([id, s])=>{ const on = status===s; $(id).classList.toggle("on", on); $(id).setAttribute("aria-pressed", on ? "true" : "false"); });
 }
+function shownMark(mark, answer){ return mark?.s==="know" && answer?.demoteKnowAt===mark.t ? "dunno" : mark?.s; }
 function setMark(s){
   if(!session) return;
   const q = currentQ(), f = FP.get(q.id);
+  const answer = session.answers[session.idx];
   let now = null;
-  updateMarks(m=>{ if(m[f] && m[f].s===s){ delete m[f]; } else { m[f] = { s, t: Date.now(), c: q.cat }; now = s; } });
+  if(updateMarks(m=>{ if(shownMark(m[f], answer)===s){ delete m[f]; } else { m[f] = { s, t: Date.now(), c: q.cat }; now = s; } }) && answer?.demoteKnowAt!==undefined){
+    delete answer.demoteKnowAt;
+    saveProgress();
+  }
   renderMarkBar();
   toast(now==="know" ? "已标记：会" : now==="dunno" ? "已标记：不会" : "已取消标记", 1200);
 }
@@ -957,10 +986,10 @@ function saveProgress(){
   }
   saveJSON(LS_PROGS, all);
 }
-function clearProgress(slot){
+function clearProgress(slot, owner){
   const all = loadProgs();
-  if(!(slot in all)) return;
-  delete all[slot]; saveJSON(LS_PROGS, all);
+  if(!all[slot] || (owner && all[slot].sid!==owner)) return true;
+  delete all[slot]; return saveJSON(LS_PROGS, all);
 }
 function practiceSlot(questionPool, scopeLabel){
   const all = loadProgs();
@@ -1134,6 +1163,7 @@ window.addEventListener("tiku-sync-applied", ()=>{
 function blankHtml(q, idx){
   // 手机别自作主张：不要首字母大写、不要自动改词、不要拼写检查（代码和单词会被改坏）
   const noFix = `autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"`;
+  if(q.codeWriting) return `<textarea class="blank-input trans-area code-writing-input" data-idx="${idx}" rows="12" aria-label="你的 C 代码" placeholder="从第一行开始写完整 C 程序…" ${noFix}></textarea><span class="reset-size-btn">⇕ 恢复</span>`;
   if(q.vocab || q.type==="essay") return `<textarea class="blank-input trans-area" data-idx="${idx}" rows="5" placeholder="${q.vocab ? "请在此输入英语翻译…" : "请输入简答题答案…"}" ${noFix}></textarea><span class="reset-size-btn">⇕ 恢复</span>`;
   return `<span class="blank-input" role="textbox" aria-label="第${idx+1}空" data-idx="${idx}" contenteditable="${EDITABLE}" inputmode="text" ${noFix}></span>`;
 }
@@ -1641,7 +1671,7 @@ function renderQuestion(){
   if(!session.drafts) session.drafts = {};
   const q = currentQ(), saved = session.answers[session.idx], draft = session.drafts[session.idx];
   selectedOpt = saved && saved.selectedOpt ? saved.selectedOpt : null;
-  $("qTag").textContent = q.group ? `${q.cat} · ${q.group}` : q.cat;
+  $("qTag").textContent = q.codeWriting ? `${q.cat} · 完整编写` : q.group ? `${q.cat} · ${q.group}` : q.cat;
   $("prevBtn").disabled = session.idx===0;
   const textEl = $("qText"), codeEl = $("qCode"), body = $("qBody"), box = $("answerBox");
   box.className = "answer-box"; box.innerHTML = ""; box._toggle = null;
@@ -1717,7 +1747,7 @@ function renderQuestion(){
     }
   }
   document.querySelectorAll("#qText .reset-size-btn").forEach(b=>{ b.onclick = ()=>{ b.previousElementSibling.style.height = ""; }; });
-  $("checkBtn").textContent = q.type==="essay" ? "查看参考答案" : "提交答案";
+  $("checkBtn").textContent = q.codeWriting ? "查看参考代码" : q.type==="essay" ? "查看参考答案" : "提交答案";
   $("checkBtn").hidden = !!saved || showOnly;
   updateNextBtn();
   renderStats();
@@ -1754,11 +1784,12 @@ function updateNextBtn(){
 function explanationHtml(q){
   return q.explanation ? `<div class="source-explanation"><b>答案解析：</b>${esc(q.explanation)}</div>` : "";
 }
+function codeAnswerHtml(text){ return `<pre class="code-answer"><code>${esc(text)}</code></pre>`; }
 function showEssayAnswer(q, allCorrect){
   const box = $("answerBox");
   box.className = "answer-box show " + (allCorrect === false ? "wrong" : "right");
   box.innerHTML = (allCorrect === undefined ? "" : `<div>${allCorrect ? "✔ 自评答对" : "✘ 自评答错"}</div>`)
-    + `<div class="source-reference"><b>参考答案：</b>${esc(ansText(q))}</div>` + explanationHtml(q);
+    + (q.codeWriting ? `<div><b>参考代码</b>${codeAnswerHtml(ansText(q))}</div>` : `<div class="source-reference"><b>参考答案：</b>${esc(ansText(q))}</div>`) + explanationHtml(q);
 }
 function showAnswerBoxMcq(q, allCorrect, userOpt){
   const box = $("answerBox");
@@ -1824,29 +1855,15 @@ function submitAnswer(){
   recordAnswer(q, record);
 }
 function recordAnswer(q, record){
+  record.pending = true;
   session.answers[session.idx] = record;
   delete session.drafts[session.idx];
-  // 错题本：答错就记一笔；已在错题本里的题要连续答对 3 次才移出，中途错一次清零。
-  // 先从存储读最新的那份再改（见 updateWrongbook）
-  updateWrongbook(wb=>{
-    if(record.allCorrect){
-      if(wb[q.id]){
-        wb[q.id].correctStreak = num(wb[q.id].correctStreak) + 1;
-        if(wb[q.id].correctStreak >= MASTER_STREAK){ delete wb[q.id]; markRemoved([q.id]); }
-      }
-    } else {
-      wb[q.id] = { cat:q.cat, type:q.type, text:q.text||"", code:q.code||"", options:q.options||null, correct:q.correct||null, ans:q.ans||null,
-        ordered:!!q.ordered, vocab:q.vocab||null, wrongCount:num((wb[q.id]||{}).wrongCount)+1, correctStreak:0, lastWrongAt:Date.now() };
-      if(q.explanation) wb[q.id].explanation = q.explanation;
-    }
-  });
-  // 标了「会」的题答错了：说明还没真会，自动改回「不会」（2026-10-23 用户定）
-  if(!record.allCorrect && (markOf(q)||{}).s==="know"){
-    updateMarks(m=>{ m[FP.get(q.id)] = { s: "dunno", t: Date.now(), c: q.cat }; });
+  const mark = markOf(q);
+  if(!record.allCorrect && mark?.s==="know"){
+    record.demoteKnowAt = mark.t;
     renderMarkBar();
-    toast("这题标的是「会」，但答错了，已改回「不会」", 2600);
+    toast("这题答错，保存练习时会改回「不会」", 2600);
   }
-  markDone(q);
   $("checkBtn").hidden = true;
   updateNextBtn();
   renderStats();
@@ -1859,6 +1876,18 @@ $("quitQuizBtn").onclick = async ()=>{
   const s = sessionStats(), left = s.total - s.answered;
   keepDraft();
   if(await showConfirm(left ? `还有 ${left} 题没答，确定结束本次练习并查看结果吗？` : "确定结束本次练习并查看结果吗？")) finishQuiz();
+};
+$("discardQuizBtn").onclick = async ()=>{
+  const round = session;
+  if(!round || hasShow("confirmBackdrop")) return;
+  clearAutoAdvance();
+  if(!await showConfirm("本轮的答题进度和自动记录会丢弃。确定直接退出？", {ok:"直接退出", focusCancel:true})) return;
+  if(session!==round || !isActive("screen-quiz") || !clearProgress(round.slot, round.sid)) return;
+  clearTimeout(draftTimer);
+  timerPause();
+  session = null;
+  renderCatList();
+  showScreen("home");
 };
 
 /* ===================== 题目总览 ===================== */
@@ -1895,32 +1924,84 @@ function renderOverview(){
 }
 
 /* ===================== 结果页 ===================== */
+function savePracticeResult(entry){
+  const changes = [], progress = loadProgs();
+  const saved = progress[session.slot];
+  if(saved && saved.sid===session.sid){
+    delete progress[session.slot];
+    changes.push([LS_PROGS, progress]);
+  }
+
+  const pending = session.queue.flatMap((q,i)=>session.answers[i]?.pending===true ? [{q, answer:session.answers[i]}] : []);
+  const nextWrongbook = cleanWrongbook(loadJSON(LS_WRONGBOOK, {}));
+  const nextDone = loadJSON(LS_DONE, {}) || {};
+  const done = typeof nextDone==="object" && !Array.isArray(nextDone) ? nextDone : {};
+  const nextMarks = cleanMarks(loadJSON(LS_MARKS, {}));
+  const removed = [];
+  let marksChanged = false;
+  for(const {q, answer} of pending){
+    const key = FP.get(q.id);
+    done[key] = 1;
+    if(answer.allCorrect){
+      const previous = nextWrongbook[q.id];
+      if(previous){
+        previous.correctStreak = num(previous.correctStreak) + 1;
+        if(previous.correctStreak>=MASTER_STREAK){ delete nextWrongbook[q.id]; removed.push(q.id); }
+      }
+    } else {
+      nextWrongbook[q.id] = { cat:q.cat, type:q.type, text:q.text||"", code:q.code||"", options:q.options||null, correct:q.correct||null, ans:q.ans||null,
+        ordered:!!q.ordered, vocab:q.vocab||null, wrongCount:num(nextWrongbook[q.id]?.wrongCount)+1, correctStreak:0, lastWrongAt:Date.now() };
+      if(q.explanation) nextWrongbook[q.id].explanation = q.explanation;
+      if(q.codeWriting) nextWrongbook[q.id].codeWriting = true;
+      const mark = nextMarks[key];
+      if(mark?.s==="know" && answer.demoteKnowAt===mark.t){
+        nextMarks[key] = {s:"dunno", t:Date.now(), c:q.cat};
+        marksChanged = true;
+      }
+    }
+  }
+  if(pending.length) changes.push([LS_WRONGBOOK, nextWrongbook], [LS_DONE, done]);
+  if(removed.length) changes.push([LS_REMOVED, removedWith(removed)]);
+  if(marksChanged) changes.push([LS_MARKS, nextMarks]);
+
+  const nextHistory = cleanHistory(loadJSON(LS_HISTORY, []));
+  if(entry){
+    if(!session.historyDate){
+      const dates = new Set(nextHistory.map(h=>h.date));
+      while(dates.has(entry.date)) entry.date++;
+    }
+    const previous = nextHistory.findIndex(h=>h.date===entry.date);
+    if(previous>=0) nextHistory[previous] = entry;
+    else { nextHistory.push(entry); nextHistory.sort((a,b)=>num(b.date)-num(a.date)); }
+    changes.push([LS_HISTORY, nextHistory.slice(0,100)]);
+  }
+  if(!savePracticeChanges(changes)) return false;
+  wrongbook = nextWrongbook;
+  doneSet = done;
+  marks = nextMarks;
+  historyList = nextHistory.slice(0,100);
+  if(pending.length) saveCatDone();
+  pending.forEach(({answer})=>{ delete answer.pending; delete answer.demoteKnowAt; });
+  return true;
+}
 function finishQuiz(){
   clearAutoAdvance();
   timerPause();
   const s = sessionStats(), durationSec = Math.round(elapsedNow()/1000);
   const rate = pct(s.correct, s.answered);       // 正确率 = 答对 / 已答。旧版除以总题数：答 1 题对 1 题显示 1%
-  let historySaved = true;
+  let entry = null;
   // 一题没答就结束：不记练习记录（以前会记一条"对0 错0 正确率 –"）
   if(s.answered || session.historyDate){
     const now = Date.now();
-    const entry = { date: session.historyDate || now, scope: session.scopeLabel, total: s.total, correct: s.correct, wrong: s.wrong, rate, durationSec,
+    entry = { date: session.historyDate || now, scope: session.scopeLabel, total: s.total, correct: s.correct, wrong: s.wrong, rate, durationSec,
       detailAt: now, detail: captureHistoryDetail() };
-    // 从结果页「返回本次练习」接着答再结束：更新同一条记录，而不是再记一条
-    historySaved = updateHistory(list=>{
-      if(!session.historyDate){
-        const dates = new Set(list.map(h=>h.date));
-        while(dates.has(entry.date)) entry.date++;
-      }
-      const at = list.findIndex(h=>h.date===entry.date);
-      if(at>=0) list[at] = entry; else { list.push(entry); list.sort((a,b)=>num(b.date)-num(a.date)); }
-    });
-    if(historySaved) session.historyDate = entry.date;
-    // 这次把哪些分类整个答完了：各记一遍（键是这条记录的时间，「返回本次练习」再结束不会多记）
-    if(historySaved && PASSES){ const q = session.queue; PASSES.add(CFG.prefix, PASSES.fullCats(q, i=>!!session.answers[i], CAT_SIZE).map(c=>PASSES.keyOf(entry.date, c))); }
+  }
+  if(savePracticeResult(entry) && entry){
+    session.historyDate = entry.date;
+    // 用同一条练习记录的时间去重，返回接着答再结束也只记一遍。
+    if(PASSES){ const q = session.queue; PASSES.add(CFG.prefix, PASSES.fullCats(q, i=>!!session.answers[i], CAT_SIZE).map(c=>PASSES.keyOf(entry.date, c))); }
   }
   session.finished = true;
-  if(historySaved && !someoneElseIsNewer()) clearProgress(session.slot);
   $("resTotal").textContent = s.total;
   $("resAnswered").textContent = s.answered;
   $("resUnanswered").textContent = s.total - s.answered;
@@ -1952,6 +2033,10 @@ function reviewItem(q,a,label=""){
   const numbered = !!(q && a && q.type!=="mcq" && !q.vocab && prefersList(q));
   const question = q ? esc(plainText(q, numbered)) : "题库已更新，原题内容无法对照。";
   const inputs = a?.userInputs || [];
+  if(q?.codeWriting){
+    const yours = a ? `<div class="your-ans">你的代码${codeAnswerHtml(inputs[0] || "（未填写）")}</div>` : "";
+    return `<div class="review-item">${header}<div class="qtext">${question}</div>${yours}<div class="correct-ans-line">参考代码${codeAnswerHtml(ansText(q))}</div>${explanationHtml(q)}</div>`;
+  }
   if(!q || !a){
     const response = a?.selectedOpt ? esc(a.selectedOpt) : oneLineHtml(inputs);
     return `<div class="review-item">${header}<div class="qtext">${question}</div>${response ? `<div class="your-ans">你的答案：${response}</div>` : ""}${q ? `<div class="correct-ans-line">参考答案：${esc(ansText(q))}</div>` : ""}</div>`;
@@ -2011,7 +2096,7 @@ function renderWrongbook(){
     const streak = num(it.correctStreak);
     // 填空题跟答题页同一套规则：空在代码里或 5 空以上逐空列出，其余一行、分号隔开
     const blank = it.type!=="mcq" && it.type!=="essay" && !it.vocab, asList = blank && prefersList(it);
-    const ans = asList ? ansListHtml(it) : `<div class="ans">${it.vocab?"参考译文":"答案"}：${blank ? ansLineHtml(it) : esc(ansText(it))}</div>`;
+    const ans = it.codeWriting ? `<div class="ans">参考代码${codeAnswerHtml(ansText(it))}</div>` : asList ? ansListHtml(it) : `<div class="ans">${it.vocab?"参考译文":"答案"}：${blank ? ansLineHtml(it) : esc(ansText(it))}</div>`;
     return `<div class="wrong-item">
       <div class="top"><span>${esc(it.cat)}</span><span>错${num(it.wrongCount)||1}次 · ${it.lastWrongAt ? fmtDate(num(it.lastWrongAt)) : ""}</span></div>
       <div class="qtext">${esc(plainText(it, asList))}</div>

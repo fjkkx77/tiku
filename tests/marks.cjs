@@ -122,16 +122,18 @@ async function runMarks(BASE, ok) {
       const fresh=!document.getElementById("markDunno").classList.contains("on");
       document.getElementById("markKnow").click();await w(20);
       Q.pickOption("ABCD".replace(b.correct,"")[0]);await w(40);       // 标了「会」又答错 → 改回「不会」
-      const down=Object.values(Q.marks).map(m=>m.s).sort().join(",");
+      const pending=document.getElementById("markDunno").classList.contains("on") && Object.values(Q.marks).some(m=>m.s==="know");
       const tip=document.getElementById("ptrTip").textContent;
       s.idx=2;Q.renderQuestion();document.getElementById("markKnow").click();await w(20);
       Q.pickOption(s.queue[2].correct);await w(40);                      // 标了「会」答对 → 不变
-      const keep=Object.values(Q.marks).filter(m=>m.s==="know").length;
       s.idx=0;Q.renderQuestion();
       const back=document.getElementById("markDunno").classList.contains("on");
-      return {on1,off,fresh,down,tip,keep,back,stored:JSON.parse(localStorage.cet4vocabquiz_marks)};})()`);
+      Q.finishQuiz();
+      const down=Object.values(Q.marks).filter(m=>m.s==="dunno").length;
+      const keep=Object.values(Q.marks).filter(m=>m.s==="know").length;
+      return {on1,off,fresh,pending,down,tip,keep,back,stored:JSON.parse(localStorage.cet4vocabquiz_marks)};})()`);
     ok(r.on1 && r.off && r.fresh && r.back, '标记：点一下标上、再点取消；换题后显示那道题自己的标记', r);
-    ok(r.down === 'dunno,dunno' && /改回「不会」/.test(r.tip), '标了「会」答错了：自动改回「不会」并提示', r);
+    ok(r.pending && r.down === 2 && /改回「不会」/.test(r.tip), '标了「会」答错了：先提示，结束时保存为「不会」', r);
     ok(r.keep === 1, '标了「会」答对了：保持「会」', r);
     ok(Object.values(r.stored).every(m => m.c === 'DAY 2' && m.t > 0), '标记存了分类和时间（首页按 DAY 数「不会」要用）', r.stored);
 
@@ -179,6 +181,9 @@ async function runMarks(BASE, ok) {
     // 主线做了 3 题 → 标一个「不会」→ 去刷「不会的」→ 再去错题本练 → 回来主线进度原样
     r = await p.ev(`(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));const Q=__quiz,yes=()=>{if(document.getElementById("confirmBackdrop").classList.contains("show"))document.getElementById("confirmOkBtn").click();};
       document.getElementById("resumeList").querySelector(".resume-del").click();await w(40);yes();await w(40);
+      const prior=QUESTIONS[0];
+      localStorage.setItem("cet4vocabquiz_wrongbook",JSON.stringify({[prior.id]:{...prior,wrongCount:1,correctStreak:0,lastWrongAt:1}}));
+      Q.refreshFromStorage();
       document.getElementById("startBtn").click();await w(60);
       for(let i=0;i<3;i++){Q.session.idx=i;Q.renderQuestion();Q.pickOption("ABCD".replace(Q.session.queue[i].correct,"")[0]);await w(10);}
       Q.session.idx=3;Q.renderQuestion();Q.setMark("dunno");

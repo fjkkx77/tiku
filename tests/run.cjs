@@ -95,13 +95,38 @@ function serve() {
       const headers = groups.map(el=>el.textContent);
       const last = [...groups.at(-1).nextElementSibling.querySelectorAll(".ov-item")];
       const numbers = last.map(el=>el.querySelector(".ov-num").textContent);
-      last.at(-1).click();
+      last[1].click();
       return {headers, numbers, idx:Q.session.idx, tag:document.querySelector(".q-tag").textContent,
         blanks:document.querySelectorAll(".qcard [contenteditable]").length};
     })()`);
-    ok(JSON.stringify(r.headers) === JSON.stringify(['一、单选题（64题）', '二、填空题（30题）', '三、编程题（2题）']) &&
-      r.numbers.join(',') === '95,96' && r.idx === 95 && r.tag === '编程题' && r.blanks === 7,
+    ok(JSON.stringify(r.headers) === JSON.stringify(['一、单选题（64题）', '二、填空题（30题）', '三、编程题（4题）']) &&
+      r.numbers.join(',') === '95,96,97,98' && r.idx === 95 && r.tag === '编程题' && r.blanks === 7,
       '计算机图形学：编程题单独分组，总览跳到第96题后仍可填七个代码空', r);
+    r = await c.ev(`(()=>{
+      const Q=__quiz, byId=id=>document.getElementById(id);
+      const drafts = ['#include <graphics.h>\\nint main(void) {\\n    return 0;\\n}', 'int main(void) {\\n    return 1;\\n}'];
+      const checks = drafts.map((written,i)=>{
+        Q.openOverview();
+        document.querySelector('.ov-item[data-idx="'+(96+i)+'"]').click();
+        const input = document.querySelector('.code-writing-input');
+        if(!input) return {missing:true};
+        const blank = !input.value && !byId('qCode').textContent.trim() && !byId('answerBox').textContent.trim();
+        const source = QUESTIONS[94+i]; let cursor = 0;
+        const expected = source.code.replace(/\\{\\{\\}\\}/g,()=>source.ans[cursor++]);
+        input.value = written;
+        byId('checkBtn').click();
+        const reference = byId('answerBox').querySelector('pre code')?.textContent;
+        const waits = !Q.session.answers[96+i];
+        byId('answerBox').querySelector('[data-essay="'+(i ? 'right' : 'wrong')+'"]').click();
+        return {blank, reference:reference===expected, waits, saved:Q.session.answers[96+i].userInputs[0]===written};
+      });
+      Q.finishQuiz(); byId('resWrongBox').click();
+      const reviewed = [...byId('resultListBody').querySelectorAll('pre code')].map(node=>node.textContent);
+      Q.showScreen('wrongbook');
+      return {checks, reviewed:reviewed[0]===drafts[0] && !!reviewed[1], wrongbook:!!document.querySelector('#wrongbookList pre code')};
+    })()`);
+    ok(r.checks.every(x=>x.blank && x.reference && x.waits && x.saved) && r.reviewed && r.wrongbook,
+      '图形学第97和98题：从空白编辑器写代码、展开原题完整参考、自评并按原格式回看', r);
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{ ${start}
       const [first, second] = Q.session.queue;
@@ -173,8 +198,8 @@ function serve() {
     ok(r === false, '中文输入法组字时按回车不提交', r);
     await fresh('english-translation/');
     /* 翻译题严格对照参考译文自动判（2026-10-14 用户要求，取代本人自评） */
-    r = await c.ev(`(async()=>{${start}const t=document.querySelector(".trans-area");t.value="Jack is so diligent a student that he never goes anywhere with a book.";t.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));const a=!!Q.session.answers[0];t.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}));const box=document.getElementById("answerBox");return {a,rec:Q.session.answers[0],wb:Object.keys(Q.wrongbook).length,extra:[...box.querySelectorAll(".trans-line mark.tw-extra")].map(m=>m.textContent),miss:[...box.querySelectorAll(".trans-line mark.tw-miss")].map(m=>m.textContent),btns:!!document.getElementById("selfRightBtn"),cls:t.className};})()`);
-    ok(!r.a && r.rec && r.rec.allCorrect === false && r.wb === 1 && !r.btns && /wrong/.test(r.cls), '翻译框：回车换行不提交，Ctrl+回车提交后直接判（错一个词就是错，进错题本，不再让本人点对错）', r);
+    r = await c.ev(`(async()=>{${start}const t=document.querySelector(".trans-area");t.value="Jack is so diligent a student that he never goes anywhere with a book.";t.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));const a=!!Q.session.answers[0];t.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",ctrlKey:true,bubbles:true}));const box=document.getElementById("answerBox");const before=Object.keys(Q.wrongbook).length;Q.finishQuiz();return {a,rec:Q.session.answers[0],before,wb:Object.keys(Q.wrongbook).length,extra:[...box.querySelectorAll(".trans-line mark.tw-extra")].map(m=>m.textContent),miss:[...box.querySelectorAll(".trans-line mark.tw-miss")].map(m=>m.textContent),btns:!!document.getElementById("selfRightBtn"),cls:t.className};})()`);
+    ok(!r.a && r.rec && r.rec.allCorrect === false && r.before === 0 && r.wb === 1 && !r.btns && /wrong/.test(r.cls), '翻译框：回车换行，Ctrl+回车提交后直接判，结束练习再写错题本', r);
     ok(JSON.stringify(r.extra) === '["with"]' && JSON.stringify(r.miss) === '["without"]', '翻译题答错：标出多写/写错的词和漏掉的词', r);
     r = await c.ev(`(()=>{const q=QUESTIONS[0],g=s=>__quiz.gradeQuestion(q,[s]).allCorrect;return {
       ok:[g("jack IS so diligent  a student that he never goes anywhere without a book"),g("  Jack is so diligent a student, that he never goes anywhere without a book! ")],
@@ -280,7 +305,7 @@ function serve() {
     r = await c.ev(`(async()=>{const Q=__quiz,pick=k=>QUESTIONS[QUESTIONS.findIndex(q=>(q.ans||[]).join().includes(k))];const qs=[pick("Cookie"),pick("Cal(Num1, Num2);")];
       Q.session={queue:qs,idx:0,answers:[null,null],drafts:{},elapsed:0,scopeLabel:"t"};Q.showScreen("quiz");
       for(let k=0;k<2;k++){Q.session.idx=k;Q.renderQuestion();document.querySelectorAll("#qText .blank-input,#qCode .blank-input").forEach(x=>x.value="zz");Q.submitAnswer();}
-      Q.showScreen("wrongbook");await new Promise(r=>setTimeout(r,50));
+      Q.finishQuiz();Q.showScreen("wrongbook");await new Promise(r=>setTimeout(r,50));
       const items=[...document.querySelectorAll(".wrong-item")].map(e=>({rows:e.querySelectorAll(".ans-row").length,one:e.querySelectorAll(".ans-one").length,circ:/①/.test(e.querySelector(".qtext").textContent)}));
       return items;})()`);
     ok(r.length === 2 && r.some(i => i.rows === 6 && i.circ) && r.some(i => i.rows === 0 && i.one === 1 && !i.circ), '错题本：代码题逐空列出且题里空前有编号，短题一行', r);
@@ -300,8 +325,9 @@ function serve() {
     await fresh('web-design/');
     r = await c.ev(`(async()=>{${start}${goto}go(QUESTIONS[77]);const i=ins();i[0].value="Request.Cookies";i[1].value="Response.Cookies";document.getElementById("checkBtn").click();
       const a=Q.session.answers[Q.session.idx];const q55=QUESTIONS[55],ref=q55.ans.map(x=>x.split("|")[0]);const sw=(x,y)=>{const t=ref.slice();[t[x],t[y]]=[t[y],t[x]];return Q.gradeQuestion(q55,t).allCorrect;};
+      Q.finishQuiz();
       return {rev:a.allCorrect,cls:i.map(x=>x.className.includes("wrong")),wb:!!Q.wrongbook[QUESTIONS[77].id],ls:Object.keys(JSON.parse(localStorage.getItem("webquiz_wrongbook")||"{}")).length,same:Q.gradeQuestion(q55,ref).allCorrect,inGroup:sw(13,15),outGroup:sw(0,1),un:Q.gradeQuestion(QUESTIONS[54],QUESTIONS[54].ans.map(x=>x.split("|")[0]).reverse()).allCorrect};})()`);
-    ok(r.rev === false && r.cls.every(Boolean) && r.wb && r.ls === 1, '多空题真点提交：两个空填反 → 判错、框变红、进错题本并写进存储', r);
+    ok(r.rev === false && r.cls.every(Boolean) && r.wb && r.ls === 1, '多空题真点提交：两个空填反 → 判错、框变红，结束后保存到错题本', r);
     ok(r.same && r.inGroup && !r.outGroup, '只有标了可互换的那几个空能换位置（第 56 题 #navigation 的 3 个空）', r);
     ok(r.un === true, '标了 unordered 的题换顺序填仍判对', r);
     await fresh('os/');
@@ -315,7 +341,7 @@ function serve() {
     // 错题本：连续答对 3 次才移出
     await fresh('mobile-app/');
     r = await c.ev(`(async()=>{${W8}${start}const q=Q.session.queue[0],bad=Object.keys(q.options).find(L=>L!==q.correct);Q.pickOption(bad);const out=[];
-      for(let k=0;k<3;k++){Q.finishQuiz();Q.startQuiz([q],"t",false);await w(30);Q.pickOption(q.correct);out.push(!!Q.wrongbook[q.id]);}
+      Q.finishQuiz();for(let k=0;k<3;k++){Q.startQuiz([q],"t",false);await w(30);Q.pickOption(q.correct);Q.finishQuiz();out.push(!!Q.wrongbook[q.id]);}
       return {out,ip:localStorage.getItem("mobileappquiz_inprogress")!==null};})()`);
     ok(JSON.stringify(r.out) === '[true,true,false]', '错题要连续答对 3 次才移出错题本', r);
     // 快速模式自动跳题、结束后清进度、只练本次错题、总览跳题
@@ -329,6 +355,55 @@ function serve() {
     ok(r.jump === 6, '题目总览点第 7 题就到第 7 题', r);
     ok(r.cleared, '结束练习后清掉续练进度', r);
     ok(JSON.stringify(r.retry) === JSON.stringify(r.want), '「只练本次错题」拿到的是答错的那几道', r);
+    await fresh('mobile-app/');
+    const discardBaseline = await c.ev(`(async()=>{
+      const Q=__quiz, take=(i)=>Object.keys(QUESTIONS[i].options).find(k=>k!==QUESTIONS[i].correct);
+      await Q.startQuiz([QUESTIONS[0]], '已经保存', false);
+      Q.pickOption(take(0)); Q.finishQuiz();
+      await Q.startQuiz([QUESTIONS[3]], '另一份进度', false);
+      await Q.startQuiz(QUESTIONS.slice(1,3), '退出测试', false);
+      Q.setMark('know'); Q.pickOption(take(1));
+      document.getElementById('nextBtn').click(); Q.setMark('dunno');
+      Q.pickOption(QUESTIONS[2].correct);
+      const stored = suffix=>localStorage.getItem('mobileappquiz_'+suffix);
+      return {history:stored('history'), wrongbook:stored('wrongbook'), done:stored('done'), marks:stored('marks'), passes:stored('passes'), other:JSON.parse(stored('progs'))['另一份进度']};
+    })()`);
+    await c.goto(BASE + 'mobile-app/');
+    r = await c.ev(`(async()=>{
+      const Q=__quiz, byId=id=>document.getElementById(id);
+      document.querySelector('.resume-row[data-slot="退出测试"] .resume-continue').click();
+      const button=byId('discardQuizBtn');
+      if(!button) return {missing:true};
+      const restored=Q.session.answers.filter(Boolean).length;
+      byId('prevBtn').click();
+      const pendingMark=byId('markDunno').getAttribute('aria-pressed')==='true';
+      button.click(); byId('confirmCancelBtn').click(); await Promise.resolve();
+      const cancelled=Q.session?.answers.filter(Boolean).length===2;
+      button.click(); byId('confirmOkBtn').click(); await new Promise(resolve=>setTimeout(resolve,450));
+      const stored = suffix=>localStorage.getItem('mobileappquiz_'+suffix);
+      const progress=JSON.parse(stored('progs'));
+      return {restored,pendingMark,cancelled,home:byId('screen-home').classList.contains('active') && Q.session===null,
+        gone:!progress['退出测试'],history:stored('history'),wrongbook:stored('wrongbook'),done:stored('done'),marks:stored('marks'),passes:stored('passes'),other:progress['另一份进度']};
+    })()`);
+    ok(r.restored===2 && r.pendingMark && r.cancelled && r.home && r.gone && Object.entries(discardBaseline).every(([key,value])=>JSON.stringify(value)===JSON.stringify(r[key])) &&
+      Object.values(JSON.parse(r.marks)).map(mark=>mark.s).sort().join(',')==='dunno,know' && Object.keys(JSON.parse(r.wrongbook)).length===1 && Object.keys(JSON.parse(r.done)).length===1,
+      '直接退出：刷新续练和取消有效，确认后丢弃本轮自动记录，保留既有记录、手动标记及其他进度', r);
+    await fresh('mobile-app/');
+    r = await c.ev(`(async()=>{${start}
+      const q=Q.session.queue[0];
+      Q.setMark('know'); Q.pickOption(Object.keys(q.options).find(k=>k!==q.correct));
+      const storage = key=>localStorage.getItem('mobileappquiz_'+key);
+      const watched=['wrongbook','done','marks','history','progs']; const before=watched.map(storage);
+      const setItem=Storage.prototype.setItem;
+      Storage.prototype.setItem=function(key,value){if(key==='mobileappquiz_history')throw new DOMException('test quota','QuotaExceededError');return setItem.call(this,key,value);};
+      try{Q.finishQuiz();}finally{Storage.prototype.setItem=setItem;}
+      const rolledBack=watched.every((key,i)=>storage(key)===before[i]);
+      document.getElementById('backToQuizBtn').click(); Q.finishQuiz();
+      return {rolledBack, count:Q.wrongbook[q.id]?.wrongCount, history:Q.history.length,
+        done:Object.keys(JSON.parse(storage('done')||'{}')).length, mark:Object.values(Q.marks)[0]?.s};
+    })()`);
+    ok(r.rolledBack && r.count===1 && r.history===1 && r.done===1 && r.mark==='dunno',
+      '保存练习中途失败：恢复原存储，重试只写一份练习结果和自动记录', r);
     // 练习记录：最多 100 条；一题没答不记
     await fresh('mobile-app/');
     r = await c.ev(`(async()=>{${start}Q.finishQuiz();const zero=Q.history.length;const many=[];for(let i=0;i<120;i++)many.push({date:i+1,scope:"x",total:1,correct:1,wrong:0,durationSec:1});localStorage.setItem("mobileappquiz_history",JSON.stringify(many));
@@ -397,14 +472,14 @@ function serve() {
     ok(r.esc && r.enter, '确认弹窗：Esc = 取消，回车 = 确定', r);
     // 焦点停在「取消」上按回车：取消（以前一律当成确定，清空错题本时会清掉）
     await fresh('mobile-app/');
-    r = await c.ev(`(async()=>{${W8}${start}const q=Q.session.queue[0];Q.pickOption(Object.keys(q.options).find(L=>L!==q.correct));await w(20);Q.showScreen("wrongbook");await w(30);
+    r = await c.ev(`(async()=>{${W8}${start}const q=Q.session.queue[0];Q.pickOption(Object.keys(q.options).find(L=>L!==q.correct));await w(20);Q.finishQuiz();Q.showScreen("wrongbook");await w(30);
       document.getElementById("clearWrongbookBtn").click();await w(30);const cb=document.getElementById("confirmCancelBtn");cb.focus();
       const ev=new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true});cb.dispatchEvent(ev);if(!ev.defaultPrevented)cb.click();await w(30);
       return {open:document.getElementById("confirmBackdrop").classList.contains("show"),wb:Object.keys(JSON.parse(localStorage.getItem("mobileappquiz_wrongbook")||"{}")).length};})()`);
     ok(!r.open && r.wb === 1, '确认弹窗：焦点在「取消」上按回车 = 取消，错题本没被清空', r);
     // 错题本里多空题（选词题 14 空以上）逐空列出，题干自带 (1)(2) 编号，不再另挂 ①②
     await fresh('english-vocab/');
-    r = await c.ev(`(async()=>{${start}Q.submitAnswer();Q.showScreen("wrongbook");const e=document.querySelector(".wrong-item"),t=e.querySelector(".qtext").textContent;return {rows:e.querySelectorAll(".ans-row").length,n:Q.session.queue[0].ans.length,num:/\\(1\\)____/.test(t)&&/\\(2\\)____/.test(t),circ:/①/.test(t)};})()`);
+    r = await c.ev(`(async()=>{${start}Q.submitAnswer();Q.finishQuiz();Q.showScreen("wrongbook");const e=document.querySelector(".wrong-item"),t=e.querySelector(".qtext").textContent;return {rows:e.querySelectorAll(".ans-row").length,n:Q.session.queue[0].ans.length,num:/\\(1\\)____/.test(t)&&/\\(2\\)____/.test(t),circ:/①/.test(t)};})()`);
     ok(r.rows === r.n && r.n >= 14 && r.num && !r.circ, '错题本里多空题逐空列出，题干的 (1)(2) 编号保留、不重复挂 ①②', r);
     // 数字后面多写个量词仍算对
     await fresh('os/');
@@ -539,7 +614,7 @@ function serve() {
               return {title:title.textContent,width:innerWidth,scrollWidth:content.scrollWidth,
                 contentWidth:content.clientWidth};
             })()`);
-            ok(overview.title === '三、编程题（2题）' && overview.width === W &&
+            ok(overview.title === '三、编程题（4题）' && overview.width === W &&
               overview.scrollWidth <= overview.contentWidth,
               `${W} 计算机图形学：总览编程题分组无横向溢出`, overview);
           }
