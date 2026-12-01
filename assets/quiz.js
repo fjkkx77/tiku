@@ -1199,7 +1199,7 @@ window.addEventListener("tiku-sync-applied", ()=>{
 function blankHtml(q, idx){
   // 手机别自作主张：不要首字母大写、不要自动改词、不要拼写检查（代码和单词会被改坏）
   const noFix = `autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"`;
-  if(q.codeWriting) return `<textarea class="blank-input trans-area code-writing-input" data-idx="${idx}" rows="12" aria-label="你的 C 代码" placeholder="从第一行开始写完整 C 程序…" ${noFix}></textarea><span class="reset-size-btn">⇕ 恢复</span>`;
+  if(q.codeWriting) return `<textarea class="blank-input trans-area code-writing-input" data-idx="${idx}" rows="12" wrap="off" aria-label="你的 C 代码" placeholder="从第一行开始写完整 C 程序…" ${noFix}></textarea><span class="reset-size-btn">⇕ 恢复</span>`;
   if(q.vocab || q.type==="essay") return `<textarea class="blank-input trans-area" data-idx="${idx}" rows="5" placeholder="${q.vocab ? "请在此输入英语翻译…" : "请输入简答题答案…"}" ${noFix}></textarea><span class="reset-size-btn">⇕ 恢复</span>`;
   return `<span class="blank-input" role="textbox" aria-label="第${idx+1}空" data-idx="${idx}" contenteditable="${EDITABLE}" inputmode="text" ${noFix}></span>`;
 }

@@ -116,13 +116,18 @@ function serve() {
         const source = codeFillQuestions[i]; let cursor = 0;
         const expected = source.code.replace(/\\{\\{\\}\\}/g,()=>source.ans[cursor++]);
         input.value = i ? expected.replace('GREEN','BLUE').replace('WHITE','BLACK') : expected.replace('main()','main ( )').replace(/\\n/g,'  \\n\\t');
+        const longLine = '    ' + 'getch();'.repeat(25);
+        if(i) input.value = input.value.replace(/\\n}$/, '\\n'+longLine+'\\n}');
+        const inputScrolls = input.scrollWidth > input.clientWidth;
         drafts.push(input.value);
         byId('checkBtn').click();
         const reference = [...byId('answerBox').querySelectorAll('pre code')].at(-1)?.textContent;
         const answer = Q.session.answers[codeWritingStart+i];
         Q.renderQuestion();
         const marks = cls=>[...byId('answerBox').querySelectorAll('code mark.'+cls)].map(node=>node.textContent);
-        return {blank, reference:reference===expected, correct:answer?.allCorrect, saved:answer?.userInputs[0]===drafts[i],
+        const yourCode = byId('answerBox').querySelector('.code-answer');
+        const keepsLongLine = !i || (inputScrolls && yourCode.textContent.includes(longLine) && yourCode.scrollWidth > yourCode.clientWidth);
+        return {blank, reference:reference===expected, correct:answer?.allCorrect, saved:answer?.userInputs[0]===drafts[i], keepsLongLine,
           automatic:answer?.codeCompared && !byId('answerBox').querySelector('[data-essay]'), extra:marks('tw-extra'), missing:marks('tw-miss')};
       });
       Q.finishQuiz(); byId('resWrongBox').click();
@@ -130,8 +135,8 @@ function serve() {
       Q.showScreen('wrongbook');
       return {checks, reviewed:reviewed[0]===drafts[1] && !!reviewed[1] && !!byId('resultListBody').querySelector('code .tw-miss'), wrongbook:!!document.querySelector('#wrongbookList pre code')};
     })()`);
-    ok(r.checks.every(x=>x.blank && x.reference && x.automatic && x.saved) && r.checks[0].correct &&
-      r.checks[1].correct===false && r.checks[1].extra.join(',')==='BLACK,BLUE' &&
+    ok(r.checks.every(x=>x.blank && x.reference && x.automatic && x.saved && x.keepsLongLine) && r.checks[0].correct &&
+      r.checks[1].correct===false && r.checks[1].extra.join(',')==='BLACK,BLUE,'+'getch();'.repeat(25) &&
       r.checks[1].missing.join(',')==='WHITE,GREEN' && r.reviewed && r.wrongbook,
       '图形学两道完整编写题：按原代码判对错，标出多处差异，并按原格式回看', r);
     r = await c.ev(`(()=>{
