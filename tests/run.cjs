@@ -85,7 +85,7 @@ function serve() {
         && document.getElementById("answerBox").textContent.includes("自评答错");
       return {bySource, groups:groups.map(el=>el.textContent), hiddenBefore, preview, saved, record};
     })()`);
-    ok(r.bySource && r.groups.join('|') === '一、判断题（100题）|二、单选题（109题）|三、填空题（50题）|四、简答题（50题）' &&
+    ok(r.bySource && r.groups.join('|') === '一、判断题（100题）|二、单选题（109题）|三、填空题（80题）|四、简答题（50题）' &&
       r.hiddenBefore && r.preview && r.saved && !r.record.allCorrect && r.record.userInputs[0] === '第一点\n第二点',
       'AIGC：原卷顺序、四类总览、简答题参考答案与解析、自评及多行作答回读', r);
     await fresh('computer-graphics/');
