@@ -863,9 +863,16 @@ function serve() {
         // 答题时收起大标题：吸顶栏不超过屏高的 15%
         m = await t.ev('Math.round(document.querySelector(".topbar").getBoundingClientRect().height)');
         ok(m <= 800 * 0.15, `${W} 答题时吸顶栏高度 ${m} 不超过屏高 15%`, m);
-        await t.goto(BASE + 'os/'); await t.ev('window.__alive=1;sessionStorage.clear()');
-        await swipe(W / 2, 120, W / 2, 520, 350); await sleep(800);
-        ok(await t.ev('typeof window.__alive==="undefined"'), `${W} 首页下拉 → 刷新`);
+        await t.goto(BASE + 'os/');
+        const oldPage = await t.ev('(()=>{window.scrollTo(0,0);sessionStorage.clear();return performance.timeOrigin;})()');
+        await swipe(W / 2, 120, W / 2, 520, 350);
+        // 刷新会先完整预热同源文件，单看松手后 800ms 是否清掉旧页面变量容易误报。
+        let refreshed = false;
+        for(let attempt=0;attempt<80&&!refreshed;attempt++){
+          refreshed = await t.ev(`performance.timeOrigin !== ${oldPage} && location.pathname === '/os/' && document.readyState === 'complete' && !!window.__quiz`);
+          if(!refreshed) await sleep(150);
+        }
+        ok(refreshed, `${W} 首页下拉 → 刷新`, refreshed ? undefined : await t.ev(`({path:location.pathname,scroll:scrollY,ready:document.readyState,refreshing:document.querySelector('#ptrIndicator')?.classList.contains('ptr-loading')})`));
         if (t.errors.length) { fail++; console.log('  ✗ 页面 JS 异常', t.errors); }
       } finally { t.close(); }
     }
