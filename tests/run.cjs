@@ -597,22 +597,31 @@ function serve() {
     await c.ev(`localStorage.clear();localStorage.setItem("tiku_folders",JSON.stringify([{id:"f1",name:"甲"},{id:"f2",name:"乙"}]));localStorage.setItem("tiku_expanded_folders","{坏")`); await c.goto(BASE);
     ok(await c.ev('document.querySelectorAll("#list .folder-card").length') === 2, '首页：展开状态存坏了也照常显示分组');
     // 导出 → 清空 → 导入：数据原样回来；再导入一次不会翻倍；本机较新的错题不被旧备份盖掉
-    r = await c.ev(`(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));localStorage.clear();
+    const importConfirmed = async text => {
+      await c.ev(`window.backupImportTask=importBackup(new File([${JSON.stringify(text)}],"b.json")); true`);
+      for (let i = 0; i < 100 && !await c.ev('confirmOpen()'); i++) await sleep(20);
+      if (!await c.ev('confirmOpen()')) throw new Error('备份导入确认未显示');
+      await c.ev('document.getElementById("confirmOkBtn").click()');
+      await c.ev('window.backupImportTask');
+    };
+    const backupText = await c.ev(`(async()=>{localStorage.clear();
       localStorage.setItem("osquiz_wrongbook",JSON.stringify({q1:{cat:"a",text:"t1",wrongCount:1,lastWrongAt:100},q2:{cat:"a",text:"t2",wrongCount:2,lastWrongAt:200}}));
       localStorage.setItem("osquiz_history",JSON.stringify([{date:5,scope:"x",total:1,correct:1,wrong:0},{date:3,scope:"y",total:1,correct:0,wrong:1}]));
       localStorage.setItem("other_project_secret","别动我");
-      let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};await exportBackup();const text=await blob.text();
-      const allowed=Object.keys(JSON.parse(text).items);
+      let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};
+      try { await exportBackup(); return blob.text(); } finally { URL.createObjectURL=orig; }
+    })()`);
+    await c.ev(`(()=>{
       localStorage.removeItem("osquiz_wrongbook");localStorage.removeItem("osquiz_history");
       localStorage.setItem("osquiz_wrongbook",JSON.stringify({q1:{cat:"a",text:"t1",wrongCount:9,lastWrongAt:999},q7:{cat:"a",text:"t7",wrongCount:1,lastWrongAt:50}}));
-      const imp=async(contents)=>{const p=importBackup(new File([contents],"b.json"));
-        for(let i=0;i<100&&!confirmOpen();i++)await w(20);
-        if(!confirmOpen())throw new Error("备份导入确认未显示");
-        document.getElementById("confirmOkBtn").click();await p;};
-      await imp(text);await imp(text);
+    })()`);
+    await importConfirmed(backupText);
+    await importConfirmed(backupText);
+    await importConfirmed('{"app":"tiku","version":1,"items":{"evil_key":"1","tiku_folders":"null"}}');
+    r = await c.ev(`(()=>{
       const wb=JSON.parse(localStorage.getItem("osquiz_wrongbook")),h=JSON.parse(localStorage.getItem("osquiz_history"));
-      await imp('{"app":"tiku","version":1,"items":{"evil_key":"1","tiku_folders":"null"}}');
-      return {allowed,ids:Object.keys(wb).sort(),q1:wb.q1.wrongCount,h:h.map(x=>x.date),evil:localStorage.getItem("evil_key"),other:localStorage.getItem("other_project_secret"),cards:document.querySelectorAll("#list .item[data-key]").length};})()`);
+      return {ids:Object.keys(wb).sort(),q1:wb.q1.wrongCount,h:h.map(x=>x.date),evil:localStorage.getItem("evil_key"),other:localStorage.getItem("other_project_secret"),cards:document.querySelectorAll("#list .item[data-key]").length};})()`);
+    r.allowed = Object.keys(JSON.parse(backupText).items);
     ok(!r.allowed.includes('other_project_secret') && r.allowed.includes('osquiz_wrongbook'), '导出备份：只装刷题站自己的数据，不带同域名下别的项目的', r.allowed);
     ok(JSON.stringify(r.ids) === '["q1","q2","q7"]' && r.q1 === 9 && JSON.stringify(r.h) === '[5,3]', '导入备份：是合并（本机较新的留着、缺的补上），导入两次也不翻倍', r);
     ok(r.evil === null && r.other === '别动我' && r.cards === SITES.length + 30 + DAILY_DAYS, '导入备份：清单以外的存储项一律不写，坏内容不会把首页弄坏', r);

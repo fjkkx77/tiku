@@ -27,7 +27,7 @@
 })();
 </script>
 <title>刷题合集</title>
-<link rel="stylesheet" href="assets/sync-panel.css?v=6a33edd6c6">
+<link rel="stylesheet" href="assets/sync-panel.css?v=d0548bfdfa">
 <style>
   /* 外观＝2026-10-15 之前的样子（2026-10-16 用户看过 iOS 风格改版后决定回到原来的界面风格，只保留新的逻辑和交互） */
   :root{ --primary:#3b82f6; --primary-dark:#2563eb; --bg:#f3f4f6; --text:#1f2937; --muted:#6b7280; --border:#e5e7eb; --danger:#dc2626; --press:#eef2f7; --ease:cubic-bezier(.2,.9,.3,1); }
@@ -335,12 +335,12 @@
   </div>
 </div>
 
-<script src="assets/sync-core.js?v=6a33edd6c6"></script>
-<script src="assets/sync-client.js?v=6a33edd6c6"></script>
-<script src="assets/sync-panel.js?v=6a33edd6c6"></script>
-<script src="assets/tiku-sync.js?v=6a33edd6c6"></script>
-<script src="assets/notes-store.js?v=6a33edd6c6"></script>
-<script src="assets/passes.js?v=6a33edd6c6"></script>
+<script src="assets/sync-core.js?v=d0548bfdfa"></script>
+<script src="assets/sync-client.js?v=d0548bfdfa"></script>
+<script src="assets/sync-panel.js?v=d0548bfdfa"></script>
+<script src="assets/tiku-sync.js?v=d0548bfdfa"></script>
+<script src="assets/notes-store.js?v=d0548bfdfa"></script>
+<script src="assets/passes.js?v=d0548bfdfa"></script>
 <script src="assets/drag.js?v=2.2.0"></script>
 <script>
 /* 李婧老师每日单词背诵（2026-11-08 起，用户每天发当天的词）：下面这段由 CodeProjects/lijing-daily/build_daily.py 自动改写，别手改。
@@ -1645,9 +1645,11 @@ function renderLastExport() {
 }
 async function exportBackup() {
   let backup = { notes: [], complete: true };
+  let noteWarning = '';
   try {
     if (window.TikuNotes) backup = await TikuNotes.exportNotes();
-  } catch { notify('读取本题笔记失败，请稍后再导出'); return; }
+    if (!backup.complete) noteWarning = '云端笔记未核对';
+  } catch { noteWarning = '本机笔记暂未读到'; }
   const items = {};
   let wrong = 0, hist = 0;
   backupKeys().forEach(function(k){
@@ -1656,7 +1658,7 @@ async function exportBackup() {
     items[k] = v;
     try { const j = JSON.parse(v); if (/_wrongbook$/.test(k) && j && typeof j === 'object') wrong += Object.keys(j).length; if (/_history$/.test(k) && Array.isArray(j)) hist += j.length; } catch(e) {}
   });
-  if (!Object.keys(items).length && !backup.notes.length) { notify(backup.complete ? '现在还没有任何数据可以导出' : '云端笔记暂不可读，请联网后再导出'); return; }
+  if (!Object.keys(items).length && !backup.notes.length) { notify(noteWarning ? noteWarning + '，请稍后重新导出' : '现在还没有任何数据可以导出'); return; }
   const d = new Date();
   const name = '刷题合集备份_' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '.json';
   const blob = new Blob([JSON.stringify({ app: 'tiku', version: 1, exportedAt: d.getTime(), items: items, notes: backup.notes })], { type: 'application/json' });
@@ -1667,7 +1669,7 @@ async function exportBackup() {
   try { localStorage.setItem(LAST_EXPORT_KEY, String(d.getTime())); } catch(e) {}
   renderLastExport();
   const noteCount = backup.notes.filter(note => note.blocks.length || note.alternate?.length).length;
-  notify('已导出：' + wrong + ' 道错题、' + hist + ' 条练习记录' + (noteCount ? '、' + noteCount + ' 条笔记' : '') + (backup.complete ? '' : '（云端笔记未核对）'));
+  notify('已导出：' + wrong + ' 道错题、' + hist + ' 条练习记录' + (noteCount ? '、' + noteCount + ' 条笔记' : '') + (noteWarning ? '（' + noteWarning + '）' : ''));
 }
 function parseJSON(s, def) { try { const v = JSON.parse(s); return v == null ? def : v; } catch(e) { return def; } }
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }

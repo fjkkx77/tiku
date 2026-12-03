@@ -1,30 +1,54 @@
 (function () {
   "use strict";
 
-  const limits = { images: 8, imageLength: 320 * 1024, characters: 16000, blocks: 25 };
+  const limits = { images: 8, imageLength: 320 * 1024, characters: 16000 };
   const idPattern = /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}$/;
   const imagePattern = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
   const activeRequests = new Map();
   const scopes = new Map();
-  let database, opening, pendingWork, pairedOnce = false;
+  const cacheFlag = "tiku_note_cache";
+  let database, opening, cancelOpen, pendingWork, pairedOnce = false;
+
+  function hasCachedNotes() {
+    try { return localStorage.getItem(cacheFlag) === "1"; }
+    catch { return true; }
+  }
+
+  function markCachedNotes() {
+    try { localStorage.setItem(cacheFlag, "1"); } catch {}
+  }
 
   function getDatabase() {
     if (database) return Promise.resolve(database);
     if (opening) return opening;
     opening = new Promise((resolve, reject) => {
       const request = indexedDB.open("tiku-question-notes", 1);
+      let settled = false;
+      const finish = (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        cancelOpen = null;
+        if (error) reject(error);
+        else resolve(database);
+      };
+      const timeout = setTimeout(() => finish(new Error("本机笔记存储响应超时")), 6000);
+      cancelOpen = () => finish(new Error("页面已切换"));
       request.onupgradeneeded = () => {
+        if (settled) { request.transaction.abort(); return; }
         const notes = request.result.createObjectStore("notes", { keyPath: ["scope", "id"] });
         notes.createIndex("scope", "scope");
         notes.createIndex("pending", ["scope", "pending"]);
         request.result.createObjectStore("settings");
       };
       request.onsuccess = () => {
+        if (settled) { request.result.close(); return; }
         database = request.result;
         database.onversionchange = () => { database.close(); database = null; };
-        resolve(database);
+        finish();
       };
-      request.onerror = () => reject(request.error);
+      request.onblocked = () => finish(new Error("本机笔记存储正在其他页面更新"));
+      request.onerror = () => finish(request.error);
     }).finally(() => { opening = null; });
     return opening;
   }
@@ -110,23 +134,27 @@
   }
 
   function announce(ctx, id) {
+    markCachedNotes();
     window.dispatchEvent(new CustomEvent("tiku-note-changed", { detail: { scope: ctx.scope, id } }));
   }
 
   function validBlocks(blocks) {
-    if (!Array.isArray(blocks) || blocks.length > limits.blocks) return false;
+    if (!Array.isArray(blocks) || blocks.length > limits.characters + limits.images) return false;
     let images = 0, characters = 0;
     return blocks.every(block => {
       if (!block || typeof block.value !== "string") return false;
       if (block.type === "image") {
         return ++images <= limits.images && block.value.length <= limits.imageLength && imagePattern.test(block.value);
       }
-      return (block.type === "text" || block.type === "quote") && (characters += block.value.length) <= limits.characters;
+      return (block.type === "text" || block.type === "quote") && Boolean(block.value.trim()) &&
+        (characters += block.value.length) <= limits.characters;
     });
   }
 
-  function read(ctx, id) {
-    return query(ctx, store => store.get([ctx.scope, id]));
+  async function read(ctx, id) {
+    const row = await query(ctx, store => store.get([ctx.scope, id]));
+    if (row?.blocks.length && !hasCachedNotes()) markCachedNotes();
+    return row;
   }
 
   async function save(ctx, id, edit, expectedOp) {
@@ -283,14 +311,20 @@
       }
       done(saved);
     });
+    if (count) markCachedNotes();
     retry();
     return count;
   }
 
-  function retry() { flushPending().catch(() => {}); }
+  function retry() { if (hasCachedNotes()) flushPending().catch(() => {}); }
 
   window.addEventListener("online", retry);
   window.addEventListener("focus", retry);
+  window.addEventListener("pagehide", () => {
+    cancelOpen?.();
+    database?.close();
+    database = null;
+  });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) retry(); });
   let paired = window.TikuSync?.client.active() ? window.TikuSync.client.code : "";
   window.TikuSync?.client.onState(() => {
@@ -304,5 +338,5 @@
   setInterval(() => { if (!document.hidden) retry(); }, 30000);
   retry();
 
-  window.TikuNotes = { limits, context, read, save, sync, resolveConflict, exportNotes, checkBackup, importNotes };
+  window.TikuNotes = { limits, hasCachedNotes, context, read, save, sync, resolveConflict, exportNotes, checkBackup, importNotes };
 })();

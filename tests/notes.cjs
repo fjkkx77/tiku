@@ -250,6 +250,23 @@ async function main() {
       await closeNote(narrow, true);
       narrow.close();
     }
+    // Chromium 曾在切完多个题库后迟迟不返回数据库打开事件。旧数据仍应可备份。
+    await desktop.ev("TikuSync.client.disable()");
+    await desktop.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: "IDBFactory.prototype.open = function(){ return {}; };"
+    });
+    await desktop.goto(base + "/");
+    const partial = await desktop.ev(`(async()=>{
+      localStorage.setItem("osquiz_history",JSON.stringify([{date:1,total:3,correct:2}]));
+      let blob;
+      URL.createObjectURL = value => { blob = value; return "blob:fixture"; };
+      HTMLAnchorElement.prototype.click = function(){};
+      await exportBackup();
+      return { data: JSON.parse(await blob.text()), warning: document.body.textContent.includes("本机笔记暂未读到") };
+    })()`);
+    assert.equal(JSON.parse(partial.data.items.osquiz_history)[0].correct, 2);
+    assert.ok(partial.warning, "partial backup explicitly reports the missing notes");
+    checks += 2;
     for (const browser of browsers) assert.deepEqual(browser.errors, []);
     console.log("本题笔记专项通过 " + checks + " 项");
   } finally {

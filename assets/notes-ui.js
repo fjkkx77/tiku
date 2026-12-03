@@ -318,7 +318,7 @@
     panel.addEventListener("click", event => { if (event.target === panel) hide(); });
 
     async function updateMarker(target = current) {
-      if (!target) return;
+      if (!target || !store.hasCachedNotes()) return;
       const c = await store.context();
       const note = await store.read(c, target.id);
       if (target === current) {
