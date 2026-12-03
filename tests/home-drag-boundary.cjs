@@ -98,6 +98,9 @@ async function runDragBoundary(base,ok,widths=[320,390,430,1280]) {
         ok(reduced&&Math.abs(reduced.bottom-point.bottom)<1&&!reduced.hitOutside&&await c.ev(`!document.querySelector('.drag-landing')&&(${current})===${JSON.stringify(original)}`),
           '减少动态效果：预览停在边界，区外松手立即复位',reduced);
 
+        await c.ev(`new Promise(resolve=>{
+          const poll=()=>document.body.classList.contains('just-dragged')?requestAnimationFrame(poll):resolve();poll();
+        })`);
         await c.send('Emulation.setEmulatedMedia',{features:[]});
         const pin=await c.ev(`(()=>{
           savePinned(['web-design','os']);render();window.scrollTo(0,0);
@@ -113,8 +116,9 @@ async function runDragBoundary(base,ok,widths=[320,390,430,1280]) {
           return !!el?.classList.contains('pinned')&&!document.elementsFromPoint(${pin.x},${pin.edge}+3).some(n=>n===el||el.contains(n));
         })()`);
         await release(pin.x,pin.edge+70);await sleep(680);
-        ok(pinnedBoundary&&await c.ev(`loadPinned().join(',')==='web-design,os'`),
-          '1280px 顶层置顶的卡片也只在置顶课程区显示，拖到下面的分区松手不写入');
+        const pinnedAfter=await c.ev(`loadPinned().join(',')`);
+        ok(pinnedBoundary&&pinnedAfter==='web-design,os',
+          '1280px 顶层置顶的卡片也只在置顶课程区显示，拖到下面的分区松手不写入',{pin,pinnedBoundary,pinnedAfter});
       }
       if(width===390){
         const finger=(id,x,y)=>({id,x,y});
