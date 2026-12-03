@@ -11,7 +11,7 @@
 
    条目 id：
      n|<科目>       科目改的名字          f|<文件夹id>  文件夹（名字、置顶）     fo   文件夹的先后
-     sf|<科目>      科目放在哪个文件夹    pin           置顶科目的先后            ord  全部科目的先后
+     sf|<科目>      科目放在哪个文件夹    pin           置顶科目的先后            ord  全部科目的先后    sort  首页排序方式
      <前缀>|wb|<题号>  一道错题     <前缀>|h|<时间>  一条练习记录     <前缀>|d|<指纹>  做过的一道题
      <前缀>|mk|<指纹>  一个「会 / 不会」标记（2026-10-23；按标记时间算谁新）
      <前缀>|ps|<时间>|<分类>  刷完一遍（2026-11-11，见 passes.js；取并集，清空练习记录时一起删）
@@ -23,7 +23,8 @@
 
   /* 要和首页 index.html 里 SUBJECTS 的 prefix 一一对应（tests/sync.cjs 会核对） */
   const PREFIXES = ['webquiz', 'osquiz', 'rjgcquiz', 'mobileappquiz', 'listeningquiz', 'engreadingquiz', 'engvocabquiz', 'engtranslation', 'cet4vocabquiz', 'cet4choosequiz', 'cet4spellquiz', 'lijingvocabquiz', 'lijingchoosequiz', 'lijingspellquiz', 'lijingdailyvocabquiz', 'lijingdailychoosequiz', 'lijingdailyspellquiz', 'computergraphicsquiz', 'aigcquiz', 'linuxnetworkquiz'];
-  const K = { names: 'tiku_custom_names', folders: 'tiku_folders', sf: 'tiku_subject_folder', pin: 'tiku_pinned', ord: 'tiku_order' };
+  const K = { names: 'tiku_custom_names', folders: 'tiku_folders', sf: 'tiku_subject_folder', pin: 'tiku_pinned', ord: 'tiku_order', sort: 'tiku_home_sort' };
+  const SORT_MODES = new Set(['default','created','modified','name']);
   const META_KEY = 'tiku_sync_meta';
   const TOMB_MS = 120 * 24 * 3600 * 1000;   // 墓碑留 120 天（配方 §2.1）
   const HISTORY_MAX = 100;                   // 跟 quiz.js 的 updateHistory 一致
@@ -66,6 +67,7 @@
     if (isObj(sf)) Object.keys(sf).forEach(k => { if (sf[k] != null) m.set('sf|' + k, sf[k]); });
     const pin = readJSON(K.pin); if (Array.isArray(pin)) m.set('pin', pin);
     const ord = readJSON(K.ord); if (Array.isArray(ord)) m.set('ord', ord);
+    const sort = readJSON(K.sort); if (SORT_MODES.has(sort)) m.set('sort', sort);
     PREFIXES.forEach(P => {
       const wb = readJSON(P + '_wrongbook');
       if (isObj(wb)) Object.keys(wb).forEach(q => { if (isObj(wb[q])) m.set(P + '|wb|' + q, wb[q]); });
@@ -154,6 +156,8 @@
       if (Array.isArray(live.get(id))) put(K[id], live.get(id));
       else if (dead.has(id) && rawDel(K[id])) changed = true;
     });
+    if (SORT_MODES.has(live.get('sort'))) put(K.sort, live.get('sort'));
+    else if (dead.has('sort') && rawDel(K.sort)) changed = true;
     PREFIXES.forEach(P => {
       const wb = pick(P + '|wb|');
       // 别的设备移出了这道错题：本机也记一下移出时间，以后导入旧备份时它不会被放回来（跟本机自己移出一样）

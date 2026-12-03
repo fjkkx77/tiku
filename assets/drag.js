@@ -42,14 +42,14 @@
    * @param {(key:string)=>Element|null} [o.find] 重画后按 key 找回这一项
    */
   function LongPressDrag(o) {
-    let timer = 0, on = false, touchId = null, byTouch = false;
+    let timer = 0, pending = null, on = false, touchId = null, byTouch = false;
     let el = null, items = null, from = 0, to = 0;
     let startY = 0, lastY = 0, startScroll = 0, maxScroll = 0, centers = [], top0 = 0, h0 = 0, shiftH = 0;
     let v = 0, vY = 0, vT = 0;                  // 拖动速度（px/ms，页面坐标，指数平滑），松手交给弹簧
     let edgeRaf = 0, edgeLast = 0, armed = false;
     let finger2 = null, momRaf = 0;             // 第二根手指 {id, y, samples}、它松开后的惯性
 
-    const cancelHold = () => { clearTimeout(timer); timer = 0; };
+    const cancelHold = () => { if (pending) pending(); };
     const scrollTo = y => window.scrollTo(0, Math.max(0, Math.min(maxScroll, y)));
 
     /* 记下起手那根手指：pointerId 和 touch.identifier 不是一回事，触屏路径要认后者。
@@ -71,23 +71,36 @@
       if (o.blocked()) return;
       const sc = o.scope(e.target);
       if (!sc) return;
-      const x0 = e.clientX, y0 = e.clientY, touch = e.pointerType === 'touch';
       cancelHold();
-      timer = setTimeout(() => {
-        timer = 0;
+      const {clientX: x0, clientY: y0, pointerId} = e;
+      const touch = e.pointerType === 'touch', immediate = o.mouseDrag && e.pointerType === 'mouse';
+      const lift = () => {
+        stop();
+        if (o.blocked() || !sc.item.isConnected) return;
         if (o.enabled()) begin(sc, y0, touch);
         else if (o.refused) o.refused(sc);
-      }, HOLD);
-      const watch = ev => { if (Math.abs(ev.clientY - y0) > SLOP || Math.abs(ev.clientX - x0) > SLOP) cancelHold(); };
-      const stop = () => {
-        cancelHold();
-        document.removeEventListener('pointermove', watch);
-        document.removeEventListener('pointerup', stop);
-        document.removeEventListener('pointercancel', stop);
       };
+      const watch = ev => {
+        if (ev.pointerId !== pointerId) return;
+        const dx = Math.abs(ev.clientX - x0), dy = Math.abs(ev.clientY - y0);
+        if (dy <= SLOP && dx <= SLOP) return;
+        if (!immediate || dx > dy) { stop(); return; }
+        ev.preventDefault();
+        lift();
+        if (on) { lastY = ev.clientY; update(); }
+      };
+      const stop = () => {
+        clearTimeout(timer); timer = 0; pending = null;
+        document.removeEventListener('pointermove', watch);
+        document.removeEventListener('pointerup', release);
+        document.removeEventListener('pointercancel', release);
+      };
+      const release = ev => { if (ev.pointerId === pointerId) stop(); };
+      pending = stop;
+      if (!immediate) timer = setTimeout(lift, HOLD);
       document.addEventListener('pointermove', watch);
-      document.addEventListener('pointerup', stop);
-      document.addEventListener('pointercancel', stop);
+      document.addEventListener('pointerup', release);
+      document.addEventListener('pointercancel', release);
     }, true);
 
     function begin(sc, y, touch) {
@@ -241,6 +254,7 @@
     }, { passive: false });
     document.addEventListener('pointerup', () => { if (on && !byTouch) end(true); });
     document.addEventListener('pointercancel', () => { if (on && !byTouch) end(false); });
+    window.addEventListener('blur', () => { cancelHold(); if (on && !byTouch) end(false); });
 
     /* 触屏路径：浏览器一旦判定「这是滚动」就发 pointercancel 掐掉指针流，所以改由 touch 事件驱动 */
     const pick = (list, id) => { for (const t of list) if (t.identifier === id) return t; return null; };
@@ -289,7 +303,7 @@
       if (document.body.classList.contains('just-dragged')) { e.stopPropagation(); e.preventDefault(); }
     }, true);
 
-    return { active: () => on, holding: () => !!timer, cancelHold };
+    return { active: () => on, holding: () => !!pending, cancelHold };
   }
 
   root.LongPressDrag = LongPressDrag;

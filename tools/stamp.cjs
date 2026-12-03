@@ -12,6 +12,7 @@ const h = crypto.createHash('sha1');
 SHARED.forEach(f => h.update(eol(fs.readFileSync(path.join(ROOT, 'assets', f), 'utf8'))));
 const stamp = h.digest('hex').slice(0, 10);
 const check = process.argv.includes('--check');
+const datesOk = require('./home-dates.cjs').updateHomeDates(ROOT, check);
 const RE = /(assets\/(?:quiz|sync-core|sync-client|sync-panel|tiku-sync|passes)\.(?:css|js)\?v=)([0-9A-Za-z]+)/g;
 const files = [path.join(ROOT, 'index.html')];
 for (const dir of fs.readdirSync(ROOT, { withFileTypes: true })) {
@@ -30,4 +31,4 @@ for (const f of files) {
   else { fs.writeFileSync(f, t.replace(RE, (_, a) => a + stamp)); console.log('已更新 ' + name); }
 }
 console.log((check ? '检查' : '完成') + '：' + pages + ' 个页面，' + (check ? '过期 ' : '改了 ') + stale + ' 个；版本号 ' + stamp);
-process.exit(check && stale ? 1 : 0);
+process.exit(check && (stale || !datesOk) ? 1 : 0);

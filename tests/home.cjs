@@ -26,6 +26,27 @@ const SEQ = `[...document.getElementById("list").children].map(n=>n.matches(".se
 const DESC = k => `document.querySelector('.item[data-key="${k}"] .desc').textContent`;
 
 async function runHome(BASE, ok) {
+  const mouse = await open(1280, 844, 1);
+  try {
+    await mouse.send('Emulation.setTouchEmulationEnabled', { enabled: false });
+    await mouse.goto(BASE);
+    await mouse.ev(REAL);
+    await mouse.goto(BASE);
+    await mouse.ev('window.__nativeDrag=0;document.addEventListener("dragstart",()=>window.__nativeDrag++)');
+    const [x, y, dy] = await mouse.ev(`(()=>{const a=document.querySelector('.item[data-key="web-design"]').getBoundingClientRect();
+      const b=document.querySelector('.item[data-key="os"]').getBoundingClientRect();return [a.left+35,a.top+a.height/2,b.top+b.height/2-a.top-a.height/2];})()`);
+    const input = (type, y, extra) => mouse.send('Input.dispatchMouseEvent', {type, x, y, ...extra});
+    await input('mouseMoved', y);
+    await input('mousePressed', y, {button:'left',buttons:1,clickCount:1});
+    for (let i=1;i<=6;i++) await input('mouseMoved', y+dy*i/6, {buttons:1});
+    const lifted = await mouse.ev('drag.active()');
+    await input('mouseReleased', y+dy, {button:'left',clickCount:1});
+    await sleep(550);
+    const result = await mouse.ev(`({layout:${LAYOUT},native:window.__nativeDrag,path:location.pathname})`);
+    ok(lifted && result.native === 0 && result.layout[0][1][0] === 'os' && result.path === '/',
+      '1280 鼠标直接拖动文件夹内的课程可换位，松手不拖出网址或打开课程', {lifted, order:result.layout[0], native:result.native, path:result.path});
+  } finally { mouse.close(); }
+
   /* ---------- 逻辑（390 宽） ---------- */
   const c = await open(390, 844, 1);
   const reset = async (js) => { await c.goto(BASE); await c.ev('localStorage.clear();sessionStorage.clear();' + (js || '') + ';1'); await c.goto(BASE); };
@@ -95,6 +116,36 @@ async function runHome(BASE, ok) {
         return {lay:${LAYOUT},order:JSON.parse(localStorage.getItem("tiku_order"))};})()`);
       ok(r.order.indexOf('os') === 1 && r.order.indexOf('mobile-app') === 3 && r.lay[1][1][0] === NEW[NEW.length - 1], '排序：换位只改这一组占着的位置（文件夹里的科目位置不动）', r);
     }
+    await reset(`localStorage.setItem('tiku_folders',JSON.stringify([{id:'a',name:'A',createdAt:10,updatedAt:30},{id:'b',name:'B',createdAt:20},{id:'n',name:'子文件夹',parent:'a'}]));
+      localStorage.setItem('tiku_subject_folder',JSON.stringify({'web-design':'a',os:'a',aigc:'n'}));
+      localStorage.setItem('tiku_custom_names',JSON.stringify({'web-design':'课程10',os:'课程2'}));
+      localStorage.setItem('tiku_pinned','["linux-network"]');localStorage.setItem('tiku_expanded_folders','["a","n"]');
+      localStorage.setItem('tiku_order','["web-design","os"]');`);
+    {
+      const data = await c.ev(`(()=>{
+        const realDates=Object.values(SUBJECT_DATES);
+        Object.assign(SUBJECT_DATES,{'web-design':[4,5],os:[1,6],aigc:[2,7]});
+        const root=()=>[...document.querySelectorAll('#list > .folder-card')].map(n=>n.dataset.fid).join('');
+        const courses=()=>[...document.querySelectorAll('[data-fid="a"] > .folder-fold > .folder-body > .item')].map(n=>n.dataset.key).join(',');
+        const select=(mode)=>{$('topMoreBtn').click();$('menuSort').click();$('homeSort-'+mode).click();return [root(),courses()];};
+        const initial=[root(),courses()]; const created=select('created'), modified=select('modified'), name=select('name');
+        $('topMoreBtn').click();$('menuSort').click();const active=document.activeElement.id==='homeSort-name' && $('homeSort-name').getAttribute('aria-pressed')==='true';
+        closeSheet();
+        return {initial,created,modified,name,active,hasDates:realDates.length===SUBJECTS.length&&realDates.every(d=>d[0]>0&&d[1]>=d[0]),
+          focus:$('topMoreBtn')===document.activeElement,pinned:!!document.querySelector('#list > .item.pinned[data-key="linux-network"]'),
+          nested:!!document.querySelector('[data-fid="a"] [data-fid="n"] .item[data-key="aigc"]'), backup:backupKeys().includes(SORT_KEY)};
+      })()`);
+      ok(JSON.stringify(data.initial)==='["ab","web-design,os"]' && JSON.stringify(data.created)==='["ba","web-design,os"]' &&
+        JSON.stringify(data.modified)==='["ab","os,web-design"]' && JSON.stringify(data.name)==='["ab","os,web-design"]' &&
+        data.active&&data.hasDates&&data.focus&&data.pinned&&data.nested&&data.backup,
+        '统一排序：创建、修改、名称应用到同级项目，并保留置顶和嵌套，面板显示所选方式', data);
+      await c.goto(BASE);
+      const restored = await c.ev(`(()=>{const mode=loadHomeSort();$('topMoreBtn').click();$('menuSort').click();$('homeSort-default').click();
+        return {mode,sort:loadHomeSort(),first:document.querySelector('[data-fid="a"] > .folder-fold > .folder-body > .item').dataset.key,
+          saved:JSON.parse(localStorage.getItem(ORDER_KEY))};})()`);
+      ok(restored.mode==='name' && restored.sort==='default' && restored.first==='web-design' && restored.saved.join(',')==='web-design,os',
+        '统一排序：刷新保留所选方式，回到默认仍使用原手动顺序', restored);
+    }
     // 文件夹展开/收起记住；空文件夹也能收起再展开（收起动画 0.32 秒）
     await reset(`localStorage.setItem("tiku_folders",JSON.stringify([{id:"f1",name:"甲"},{id:"f2",name:"乙"}]));localStorage.setItem("tiku_subject_folder",JSON.stringify({os:"f1"}))`);
     {
@@ -123,8 +174,8 @@ async function runHome(BASE, ok) {
         i.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",isComposing:true,bubbles:true}));const composing=document.querySelectorAll(".folder-card").length;
         i.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));await w(30);
         return {labels,empty,composing,made:document.querySelectorAll(".folder-card").length,sheet:!!document.getElementById("sheet"),menu:!!document.querySelector(".menu"),name:document.querySelector(".folder-name").textContent};})()`);
-      ok(JSON.stringify(r.labels) === '["新建文件夹","选择多个","导出备份","导入备份","多设备同步"]' && r.empty && r.composing === 0 && r.made === 1 && !r.sheet && !r.menu && r.name === '期末',
-        '⋯ 菜单五项（2026-10-19 加了多设备同步）；新建文件夹：空名不可点、输入法选字时回车不创建、正常回车创建并关面板', r);
+      ok(JSON.stringify(r.labels) === '["排序方式","新建文件夹","选择多个","导出备份","导入备份","多设备同步"]' && r.empty && r.composing === 0 && r.made === 1 && !r.sheet && !r.menu && r.name === '期末',
+        '⋯ 菜单含排序；新建文件夹：空名不可点、输入法选字时回车不创建、正常回车创建并关面板', r);
     }
     // 「更多」→ 重命名：点下去的同一刻输入框就聚焦（不能等：iPhone 只认手势里的 focus，晚了不弹键盘）；没改不可点、去掉首尾空格、还原
     {
@@ -523,7 +574,7 @@ module.exports = { runHome };
 
 if (require.main === module) {
   const http = require('http'), fs = require('fs');
-  const ROOT = path.resolve(__dirname, '..');
+  const ROOT = process.argv[2] ? path.resolve(process.argv[2]) : path.resolve(__dirname, '..');
   const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json' };
   let pass = 0, fail = 0;
   const ok = (cond, name, detail) => { cond ? pass++ : fail++; if (!cond) console.log('  ✗ ' + name + (detail !== undefined ? '  → ' + JSON.stringify(detail) : '')); };

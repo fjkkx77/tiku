@@ -136,6 +136,14 @@ async function runSync(ok) {
     // 文件夹套文件夹（2026-11-10）：上级关系就是文件夹上的 parent，跟着文件夹整条同步，同步协议不用改
     await A.ev(`applyFolderMove('fB','fA')`); await sleep(100); await sync(A);
     await go(Bd, ''); await sync(Bd); await sleep(100);
+    await A.ev(`reorderSubjects(['aigc','linux-network','computer-graphics']);$('topMoreBtn').click();$('menuSort').click();$('homeSort-modified').click();1`);
+    await sync(A); await sync(Bd);
+    const sortB = await Bd.ev(`({mode:loadHomeSort(),order:loadOrder().filter(k=>['aigc','linux-network','computer-graphics'].includes(k))})`);
+    await Bd.ev(`$('topMoreBtn').click();$('menuSort').click();$('homeSort-default').click();1`);
+    await sync(Bd); await sync(A);
+    ok(sortB.mode==='modified' && sortB.order.join(',')==='aigc,linux-network,computer-graphics' &&
+      await A.ev(`loadHomeSort()==='default'&&loadOrder().filter(k=>['aigc','linux-network','computer-graphics'].includes(k)).join(',')==='aigc,linux-network,computer-graphics'`),
+      '同步：排序方式和手动顺序都跨设备保留，切换自动排序不改手动顺序', sortB);
     m = await Bd.ev(`({p:(loadFolders().find(f=>f.id==='fB')||{}).parent,dom:!!document.querySelector('.folder-card[data-fid="fA"] .folder-card[data-fid="fB"]')})`);
     ok(m.p === 'fA' && m.dom, '同步：A 把文件夹挪进另一个文件夹，B 同步后也是套着的', m);
 
