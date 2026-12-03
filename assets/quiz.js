@@ -1100,7 +1100,7 @@ function renderResumeCard(){
 let sidCounter = 0;
 function newSid(){ return PAGE_ID + "-" + (++sidCounter); }
 
-const QUESTION_GROUPS = ["判断题", "单选题", "填空题", "简答题", "编程题"];
+const QUESTION_GROUPS = ["单选题", "判断题", "填空题", "简答题", "编程题"];
 function questionGroup(q){
   if(q.group) return q.group;
   if(q.type==="mcq") return "单选题";
