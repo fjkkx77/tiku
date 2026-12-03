@@ -26,6 +26,7 @@ const SEQ = `[...document.getElementById("list").children].map(n=>n.matches(".se
 const DESC = k => `document.querySelector('.item[data-key="${k}"] .desc').textContent`;
 
 async function runHome(BASE, ok) {
+  await require('./home-drag-boundary.cjs').runDragBoundary(BASE,ok,process.env.TIKU_QUICK?[390,1280]:undefined);
   const mouse = await open(1280, 844, 1);
   try {
     await mouse.send('Emulation.setTouchEmulationEnabled', { enabled: false });

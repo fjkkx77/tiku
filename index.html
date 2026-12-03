@@ -198,10 +198,9 @@
 
   /* 长按拖动排序（assets/drag.js 配套样式） */
   body.dragging{user-select:none;-webkit-user-select:none;touch-action:none;}
-  body.dragging .folder-fold{overflow:visible;}
   .drag-sliding{transition:transform .18s cubic-bezier(.2,.8,.3,1);}
-  .drag-lift{transition:none!important;z-index:50;position:relative;box-shadow:0 12px 28px rgba(17,24,39,.22)!important;}
-  .drag-landing{z-index:50;position:relative;}
+  .drag-lift{transition:none!important;box-shadow:0 12px 28px rgba(17,24,39,.22)!important;}
+  .drag-lift,.drag-landing{z-index:39;position:relative;} /* 在卡片前、固定导航后 */
   body.just-dragged .item,body.just-dragged .folder-header{pointer-events:none;}
 
   /* 底部面板（重命名 / 移到文件夹 / 新建文件夹），能下拉关闭 */
@@ -341,7 +340,7 @@
 <script src="assets/sync-panel.js?v=d147a6b734"></script>
 <script src="assets/tiku-sync.js?v=d147a6b734"></script>
 <script src="assets/passes.js?v=d147a6b734"></script>
-<script src="assets/drag.js?v=2.1.0"></script>
+<script src="assets/drag.js?v=2.2.0"></script>
 <script>
 /* 李婧老师每日单词背诵（2026-11-08 起，用户每天发当天的词）：下面这段由 CodeProjects/lijing-daily/build_daily.py 自动改写，别手改。
    每项 [日期, 分类名, 题数]；三科的总题数、每天一张的入口卡片都从它算 */
@@ -1579,10 +1578,11 @@ drag = LongPressDrag({
     if (head) {
       const fc = head.parentElement, box = fc.parentElement, pin = fc.classList.contains('pinned');
       const items = Array.prototype.filter.call(box.children, function(x){ return x.matches('.folder-card') && x.classList.contains('pinned') === pin; });
-      return items.length > 1 ? { item: fc, box: box, items: items } : null;
+      return items.length > 1 ? { item: fc, box: box, items: items, handle: head } : null;
     }
     return null;
   },
+  viewportTop: function(){ const bar = $('cbar'); return bar.classList.contains('on') ? bar.getBoundingClientRect().bottom : 0; },
   onBegin: function(){ clearPress(); swipe.close(false); closeMenu(); ptrCancel(); },
   commit: function(items){
     if (renderPending || loadHomeSort() !== 'default') { render(); notify('列表已更新，请再拖一次'); return; }
