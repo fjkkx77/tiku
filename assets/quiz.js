@@ -149,6 +149,7 @@ document.body.insertAdjacentHTML("afterbegin", `
         <div id="qBody"></div>
         <div class="answer-box" id="answerBox"></div>
         <button type="button" id="tutorToggle" class="tutor-toggle" aria-controls="tutorPanel" aria-expanded="false">问 AI</button>
+        <button type="button" id="questionNoteEntry" class="question-note-entry" aria-haspopup="dialog" aria-controls="questionNote" hidden>本题笔记</button>
         <div id="tutorInline">
           <aside id="tutorPanel" class="tutor-panel" aria-labelledby="tutorTitle" hidden>
             <div class="tutor-head">
@@ -370,6 +371,31 @@ let doneSet = loadJSON(LS_DONE, {}); if(!doneSet || typeof doneSet !== "object" 
    所以：改之前先从存储重新读一遍，在最新的那份上改，再写回去。 */
 function updateWrongbook(fn){ wrongbook = cleanWrongbook(loadJSON(LS_WRONGBOOK, {})); fn(wrongbook); return saveJSON(LS_WRONGBOOK, wrongbook); }
 const FP = new Map(Q.map(q=>[q.id, fp(q)]));
+const questionNoteIds = new Map();
+{
+  const aliases = CFG.fpAlias || {};
+  const oldByCurrent = new Map(), occurrences = new Map();
+  for (const from of Object.keys(aliases)) {
+    if (Object.values(aliases).includes(from)) continue;
+    const seen = new Set([from]);
+    let to = from;
+    while (aliases[to] && !seen.has(aliases[to])) { to = aliases[to]; seen.add(to); }
+    if (to !== from && !oldByCurrent.has(to)) oldByCurrent.set(to, from);
+  }
+  for (const q of Q) {
+    const fingerprint = FP.get(q.id);
+    const group = hashQuestion(JSON.stringify([q.type, q.cat, q.group]));
+    const key = CFG.prefix + "." + (oldByCurrent.get(fingerprint) || fingerprint) + "." + group;
+    const number = (occurrences.get(key) || 0) + 1;
+    occurrences.set(key, number);
+    questionNoteIds.set(q.id, key + "." + number);
+  }
+}
+const questionNotes = window.TikuNoteUI?.create({
+  trigger: $("questionNoteEntry"), log: $("tutorLog"),
+  beforeOpen: () => { clearAutoAdvance(); keepDraft(); }
+});
+$("questionNoteEntry").hidden = !questionNotes;
 // 从错题本移出过的题记个时间（连对 3 次、手动移出、清空）：导入一份更早的备份时，比这个时间旧的错题不再放回来
 const LS_REMOVED = CFG.prefix+"_wbremoved";
 function removedWith(ids){ const m = loadJSON(LS_REMOVED, {}); const out = (m && typeof m === "object" && !Array.isArray(m)) ? m : {}; const now = Date.now(); ids.forEach(id=>{ out[id] = now; }); return out; }
@@ -1706,6 +1732,7 @@ function renderQuestion(){
   clearAutoAdvance();
   if(!session.drafts) session.drafts = {};
   const q = currentQ(), saved = session.answers[session.idx], draft = session.drafts[session.idx];
+  questionNotes?.setQuestion(questionNoteIds.get(q.id), "第 " + (session.idx + 1) + " 题");
   selectedOpt = saved && saved.selectedOpt ? saved.selectedOpt : null;
   $("qTag").textContent = q.codeWriting ? `${q.cat} · 完整编写` : q.group ? `${q.cat} · ${q.group}` : q.cat;
   $("prevBtn").disabled = session.idx===0;
@@ -2335,7 +2362,7 @@ $("clearHistoryBtn").onclick = async ()=>{
 document.addEventListener("keydown", e=>{
   // 最后一空的处理器提交后会把空设成不可编辑。同一个回车已经处理，不能再按页面快捷键处理。
   if(e.defaultPrevented) return;
-  if(e.target.closest?.("#tutorPanel, #tutorUnlock, #tutorToggle")) return;
+  if(e.target.closest?.("#tutorPanel, #tutorUnlock, #tutorToggle, .question-note, .question-note-picture, .question-note-capture")) return;
   // 弹窗开着：Esc = 取消，回车 = 确定；别的键一律不往下传（以前回车会再点一次弹窗背后的那个按钮）
   if(hasShow("confirmBackdrop")){
     if((e.key==="Enter" || e.key===" ") && e.target.closest && e.target.closest(".confirm-box button")) return;   // 焦点在「取消」上按回车就是取消
@@ -2472,7 +2499,7 @@ function setupPullToRefresh(){
     unlockTimer = setTimeout(()=>{ if(refreshing){ attempt++; refreshing = false; reloading = false; reset(true); } }, 10000);
   }
   document.addEventListener("touchstart", e=>{
-    if(refreshing || blocked() || e.target.closest?.("#tutorPanel, #tutorUnlock, #tutorToggle") || e.touches.length!==1 || window.scrollY>0){ pulling = false; return; }
+    if(refreshing || blocked() || e.target.closest?.("#tutorPanel, #tutorUnlock, #tutorToggle, .question-note, .question-note-picture, .question-note-capture") || e.touches.length!==1 || window.scrollY>0){ pulling = false; return; }
     startX = e.touches[0].clientX; startY = e.touches[0].clientY; pulling = true; locked = false;
   }, {passive:true});
   document.addEventListener("touchmove", e=>{

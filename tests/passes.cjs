@@ -99,7 +99,7 @@ async function runPasses(BASE, ok) {
     r = await p.ev(`(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));
       // 备份里放一条练习记录推不出来的（只能靠合并带回来；推得出来的那条导入后首页也会从记录里补，验不出合并）
       const ps=JSON.parse(localStorage.lijingdailyvocabquiz_passes);ps["1600000000000|11月10日"]=1;localStorage.lijingdailyvocabquiz_passes=JSON.stringify(ps);
-      let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};exportBackup();await w(50);const text=await blob.text();
+      let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};await exportBackup();const text=await blob.text();
       const has=Object.keys(JSON.parse(text).items).includes("lijingdailyvocabquiz_passes");
       localStorage.setItem("lijingdailyvocabquiz_passes",JSON.stringify({"1800000000000|11月11日":1}));localStorage.removeItem("lijingdailyvocabquiz_history");
       const p=importBackup(new File([text],"b.json"));await w(60);document.getElementById("confirmOkBtn").click();await p;

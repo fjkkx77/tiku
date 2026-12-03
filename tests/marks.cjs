@@ -162,7 +162,7 @@ async function runMarks(BASE, ok) {
 
     // 导出备份带上标记；清空后导入能回来；导入时同一题留后标的
     r = await p.ev(`(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));
-      let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};exportBackup();await w(50);const text=await blob.text();
+      let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};await exportBackup();const text=await blob.text();
       const has=Object.keys(JSON.parse(text).items).includes("cet4vocabquiz_marks");
       const k=Object.keys(JSON.parse(localStorage.cet4vocabquiz_marks))[0];
       localStorage.cet4vocabquiz_marks=JSON.stringify({[k]:{s:"know",t:1,c:"DAY 2"}});

@@ -20,7 +20,7 @@
  *   POST 的请求体可以是 application/json，也可以是 text/plain（跨域时客户端用它，免得浏览器先发预检）
  */
 
-const crypto = require("crypto");
+const { creds, redis, keyOf, cleanCode, cors, send } = require("../lib/tiku-storage");
 
 /* 一份数据最大 3.5MB。最坏情况约 1.6MB（tests/sync.cjs「数据量」那条实测），留两倍余量；
    不能再往上：Vercel 函数的请求体和响应体都硬限 4.5MB（所有档位），GET 取回时整份数据也要从响应里出去。
@@ -28,35 +28,6 @@ const crypto = require("crypto");
 const MAX_BODY_BYTES = 3584 * 1024;
 const MAX_ITEMS = 24000;
 const TTL_SECONDS = 400 * 24 * 3600; /* 每次写入续期，长期不用才自动过期 */
-/* 同源（tk.wbztl.xyz 自己）不用列。SYNC_EXTRA_ORIGINS（逗号分隔）只给本地测试用：tests/sync.cjs 拿另一个端口当「GitHub Pages」 */
-const ALLOWED_ORIGINS = ["https://fjkkx77.github.io"].concat(String(process.env.SYNC_EXTRA_ORIGINS || "").split(",").filter(Boolean));
-
-function creds(){
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  return (url && token) ? { url: url.replace(/\/+$/, ""), token } : null;
-}
-
-async function redis(command){
-  const c = creds();
-  const r = await fetch(c.url, {
-    method: "POST",
-    headers: { Authorization: "Bearer " + c.token, "Content-Type": "application/json" },
-    body: JSON.stringify(command)
-  });
-  if(!r.ok){
-    const t = await r.text().catch(() => "");
-    throw new Error("存储服务返回 " + r.status + " " + t.slice(0, 200));
-  }
-  const j = await r.json();
-  return j.result;
-}
-
-/* 同步码本身不落库，只存它的哈希，拿到数据库也反推不出同步码 */
-function keyOf(code){
-  return "tiku:" + crypto.createHash("sha256").update("tkv1|" + code).digest("hex").slice(0, 40);
-}
-
 /* 原子的「版本对得上才写」（照日程卡片，2026-10-08 实测先读再写两台同时写 10 次 10 次被覆盖）。
    返回 {1, 新版本} 或 {0, 当前版本, 当前整份数据}。脚本只用字符串匹配取版本号，所以存进去的 JSON 第一个字段必须是 version */
 const CAS_SCRIPT = [
@@ -67,29 +38,6 @@ const CAS_SCRIPT = [
   "redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])",
   "return {1, v + 1}"
 ].join("\n");
-
-function cleanCode(v){
-  const s = String(v == null ? "" : v).trim();
-  return /^[A-Za-z0-9\-_]{8,64}$/.test(s) ? s : null;
-}
-
-function cors(req, res){
-  const origin = req.headers && req.headers.origin;
-  if(origin && ALLOWED_ORIGINS.indexOf(origin) > -1){
-    res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-    res.setHeader("Access-Control-Max-Age", "86400");
-  }
-  res.setHeader("Vary", "Origin");
-}
-
-function send(res, status, obj){
-  res.status(status);
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  res.setHeader("Cache-Control", "no-store");
-  res.end(JSON.stringify(obj));
-}
 
 module.exports = async (req, res) => {
   try{

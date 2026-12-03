@@ -251,7 +251,7 @@ async function runHome(BASE, ok) {
     // 上次导出时间
     {
       const r = await c.ev(`(async()=>{${W8}localStorage.setItem("osquiz_history","[]");const o=URL.createObjectURL;URL.createObjectURL=()=>"blob:x";HTMLAnchorElement.prototype.click=function(){};
-        const before=document.getElementById("lastExport").textContent;exportBackup();await w(20);const now=document.getElementById("lastExport").textContent;
+        const before=document.getElementById("lastExport").textContent;await exportBackup();const now=document.getElementById("lastExport").textContent;
         localStorage.setItem("tiku_last_export",String(Date.now()-3*86400000));render();const three=document.getElementById("lastExport").textContent;URL.createObjectURL=o;return {before,now,three};})()`);
       ok(r.before === '上次导出：从未' && r.now === '上次导出：今天' && r.three === '上次导出：3 天前', '底部显示上次导出备份是什么时候', r);
     }

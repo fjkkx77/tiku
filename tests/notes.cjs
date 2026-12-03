@@ -1,0 +1,262 @@
+// Exercises the ordinary quiz/home entries, using two separate browser profiles and the real API handlers.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const http = require("node:http");
+const path = require("node:path");
+const { open, sleep } = require("./cdp.cjs");
+
+const root = process.env.TIKU_NOTES_TEST_ROOT || path.resolve(__dirname, "..");
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css" };
+const notes = new Map(), regular = new Map();
+const code = "test-notes-practice";
+const otherCode = "test-notes-isolated";
+let checks = 0;
+
+function listen(server) {
+  return new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve("http://127.0.0.1:" + server.address().port)));
+}
+async function bodyOf(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks).toString("utf8");
+}
+const redis = http.createServer(async (req, res) => {
+  const [command, first, second, third, fourth, fifth, sixth, seventh] = JSON.parse(await bodyOf(req));
+  let result;
+  if (command === "GET") result = regular.get(first) || null;
+  if (command === "HKEYS") result = [...(notes.get(first) || new Map()).keys()];
+  if (command === "HGET") result = notes.get(first)?.get(second) || null;
+  if (command === "EVAL" && first.includes("HSET")) {
+    const group = notes.get(third) || new Map();
+    const previous = group.get(fourth) || "";
+    const current = previous ? JSON.parse(previous) : { version: 0 };
+    if (current.op === sixth) result = [1, previous];
+    else if (current.version !== Number(fifth)) result = [0, previous];
+    else { group.set(fourth, seventh); notes.set(third, group); result = [1, seventh]; }
+  } else if (command === "EVAL") {
+    const previous = regular.get(third) || "";
+    const version = previous ? JSON.parse(previous).version : 0;
+    if (version !== Number(fourth)) result = [0, version, previous];
+    else { regular.set(third, fifth); result = [1, version + 1]; }
+  }
+  res.setHeader("Content-Type", "application/json");
+  res.end(JSON.stringify({ result }));
+});
+
+const site = http.createServer(async (req, res) => {
+  const url = new URL(req.url, "http://localhost");
+  if (["/api/sync", "/api/notes"].includes(url.pathname)) {
+    req.query = Object.fromEntries(url.searchParams);
+    req.body = await bodyOf(req);
+    res.status = status => { res.statusCode = status; return res; };
+    return require(".." + url.pathname + ".js")(req, res);
+  }
+  let name = path.join(root, decodeURIComponent(url.pathname));
+  if (fs.existsSync(name) && fs.statSync(name).isDirectory()) name = path.join(name, "index.html");
+  fs.readFile(name, (error, content) => {
+    if (error) { res.statusCode = 404; res.end(); return; }
+    res.setHeader("Content-Type", types[path.extname(name)] || "application/octet-stream");
+    res.end(content);
+  });
+});
+
+async function until(browser, expression, name) {
+  for (let i = 0; i < 95; i++) {
+    if (await browser.ev(expression)) { checks++; return; }
+    await sleep(80);
+  }
+  throw new Error(name + " timed out");
+}
+
+async function click(browser, selector, touch = false) {
+  const point = await browser.ev(
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); el.scrollIntoView({block:'nearest'}); const r=el.getBoundingClientRect(); return { x:r.left+r.width/2,y:r.top+r.height/2 }; })()`
+  );
+  if (touch) {
+    await browser.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await browser.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    await browser.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
+    await browser.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
+  }
+}
+
+const sheet = "#questionNote";
+const action = sheet + " .question-note-action";
+const close = sheet + " .question-note-close";
+const body = "document.querySelector('#questionNote .question-note-body')";
+const rendered = `document.querySelector('#questionNote.visible') && !document.querySelector('${action}').disabled`;
+
+async function practice(browser, base) {
+  await browser.goto(base + "/linux-network/");
+  await until(browser, "document.readyState==='complete' && !!document.querySelector('#startBtn')", "quiz start");
+  await browser.ev("document.querySelector('#startBtn').click()");
+  assert.equal(await browser.ev("!!document.querySelector('#questionNoteEntry:not([hidden])')"), true, "the real study page exposes per-question notes");
+  checks++;
+}
+
+async function openNote(browser, touch) {
+  await click(browser, "#questionNoteEntry", touch);
+  await until(browser, rendered, "note open");
+}
+
+async function closeNote(browser, touch) {
+  await click(browser, close, touch);
+  await until(browser, "!document.querySelector('#questionNote').open", "note closed");
+}
+
+function savedCloud() {
+  return [...notes.values()].flatMap(group => [...group.entries()].map(([id, value]) => ({ id, ...JSON.parse(value) })));
+}
+
+async function main() {
+  const browsers = [];
+  try {
+    process.env.KV_REST_API_URL = await listen(redis);
+    process.env.KV_REST_API_TOKEN = "fixture";
+    const base = await listen(site);
+    const desktop = await open(1280, 850, 1);
+    browsers.push(desktop);
+    await desktop.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await practice(desktop, base);
+    await openNote(desktop, false);
+    await click(desktop, action);
+    await until(desktop, "document.activeElement.tagName==='TEXTAREA'", "edit focuses immediately");
+    await desktop.ev(`(() => {
+      const input = document.activeElement;
+      input.value = ['第一段：从文件头算起', '第二段：注意偏移量'].join(String.fromCharCode(10));
+      input.setSelectionRange(input.value.indexOf('第二段'), input.value.indexOf('第二段'));
+      input.dispatchEvent(new Event('input'));
+      const canvas = document.createElement('canvas');
+      canvas.width = 40; canvas.height = 25;
+      canvas.getContext('2d').fillRect(2, 2, 30, 12);
+      const bytes = atob(canvas.toDataURL().split(',')[1]);
+      const file = new File([Uint8Array.from(bytes, c=>c.charCodeAt(0))], 'screen.png', {type:'image/png'});
+      const transfer = new DataTransfer(); transfer.items.add(file);
+      input.dispatchEvent(new ClipboardEvent('paste', {clipboardData:transfer,cancelable:true,bubbles:true}));
+    })()`);
+    await until(desktop, `${body}.querySelectorAll('img').length===1 && ${body}.querySelectorAll('textarea').length===2`, "paste inserts between two paragraphs");
+    await click(desktop, action);
+    await until(desktop, `${body}.querySelector(':scope > .text:first-child').textContent.startsWith('第一段') &&
+      ${body}.querySelector(':scope > .image:nth-child(2)') &&
+      ${body}.querySelector(':scope > .text:nth-child(3)').textContent.startsWith('第二段')`, "save preserves mixed content order");
+    await click(desktop, sheet + " .question-note-thumbnail");
+    await until(desktop, "document.querySelector('.question-note-picture').open", "image opens");
+    await click(desktop, ".question-note-picture button");
+    await closeNote(desktop, false);
+
+    await click(desktop, "#tutorToggle");
+    await desktop.ev(`(() => {
+      const node = document.createElement('div');
+      node.className = 'tutor-row tutor-assistant';
+      node.innerHTML = '<div class="tutor-answer"><p>上一句</p><p><strong>只摘这句</strong>，再包含 <code>SEEK_SET</code>。</p><p>下一句</p></div>';
+      document.querySelector('#tutorLog').append(node);
+      const range = document.createRange();
+      const paragraph = node.querySelector('p:nth-child(2)');
+      range.selectNodeContents(paragraph);
+      getSelection().removeAllRanges(); getSelection().addRange(range);
+    })()`);
+    await until(desktop, "!document.querySelector('.question-note-capture').hidden", "selection offers capture");
+    await click(desktop, ".question-note-capture");
+    await until(desktop, "document.querySelector('.question-note-toast').textContent==='已添加到本题笔记'", "capture writes");
+    assert.ok(await desktop.ev("document.querySelector('#tutorToggle').getAttribute('aria-expanded')==='true'"), "capture leaves AI open");
+    await openNote(desktop, false);
+    await until(desktop, `${body}.querySelector('blockquote')?.textContent==='只摘这句，再包含 SEEK_SET。'`, "exact selected text appended");
+    await closeNote(desktop, false);
+    const firstQuestion = await desktop.ev("document.querySelector('#qText').textContent");
+    await click(desktop, "#nextBtn");
+    await openNote(desktop, false);
+    await until(desktop, !!firstQuestion && `Boolean(${body}.querySelector('.question-note-empty'))`, "another question has its own note");
+    await closeNote(desktop, false);
+    await click(desktop, "#prevBtn");
+    await until(desktop, "document.querySelector('#questionNoteEntry').classList.contains('has-note')", "first question keeps marker");
+
+    const cloud = async (match, label) => {
+      for (let i = 0; i < 95; i++) {
+        const row = savedCloud().find(match);
+        if (row) { checks++; return row; }
+        await sleep(80);
+      }
+      throw new Error(label + " timed out");
+    };
+    await desktop.ev(`TikuSync.client.enable('${code}')`);
+    const published = await cloud(row => row.blocks.length === 4, "local note moves into first paired group");
+    const phone = await open(390, 844, 1);
+    browsers.push(phone);
+    await practice(phone, base);
+    await phone.ev(`TikuSync.client.enable('${code}')`);
+    await until(phone, "TikuSync.client.status.state==='ok'", "phone pairs");
+    await openNote(phone, true);
+    await until(phone, `${body}.querySelector('img')?.complete && ${body}.querySelector('blockquote')?.textContent.includes('SEEK_SET')`, "phone downloads text, screenshot, and quote");
+    await click(phone, action, true);
+    await phone.ev(`document.querySelector('${sheet} textarea').value='手机离线修改'`);
+    await phone.send("Network.enable");
+    await phone.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await until(phone, "!navigator.onLine", "phone offline");
+    await click(phone, action, true);
+    await until(phone, `${body}.textContent.includes('手机离线修改')`, "offline edit saves locally");
+    await openNote(desktop, false);
+    await click(desktop, action);
+    await desktop.ev(`document.querySelector('${sheet} textarea').value='电脑修改'`);
+    await click(desktop, action);
+    await cloud(row => row.id === published.id && row.blocks[0].value === "电脑修改", "desktop uploads competing revision");
+    await phone.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    await until(phone, `${body}.textContent.includes('手机离线修改') && ${body}.textContent.includes('电脑修改') && Boolean(${body}.querySelector('.question-note-conflict'))`, "conflict offers both complete versions");
+    await phone.ev(`Array.from(${body}.querySelectorAll('.question-note-conflict button')).find(button=>button.textContent==='保留本机版本').click()`);
+    await cloud(row => row.id === published.id && row.blocks[0].value === "手机离线修改", "explicit conflict choice uploads phone version");
+
+    await desktop.goto(base + "/");
+    const backup = await desktop.ev(`(async () => {
+      const create = URL.createObjectURL;
+      let exported;
+      URL.createObjectURL = blob => { exported = blob.text(); return create.call(URL,blob); };
+      HTMLAnchorElement.prototype.click = function(){};
+      await exportBackup();
+      return await exported;
+    })()`);
+    const data = JSON.parse(backup);
+    assert.ok(data.notes.some(note => note.id === published.id && note.blocks[0].value === "手机离线修改" &&
+      note.blocks[1].value.startsWith("data:image/png;base64,")), "homepage backup includes current synced image and text");
+    checks++;
+
+    await closeNote(phone, true);
+    await phone.ev(`TikuSync.client.enable('${otherCode}')`);
+    await until(phone, "TikuSync.client.status.state==='ok'", "separate group pairs");
+    await openNote(phone, true);
+    await until(phone, `Boolean(${body}.querySelector('.question-note-empty'))`, "new sync group sees no previous private note");
+    await closeNote(phone, true);
+    await phone.goto(base + "/");
+    await phone.ev(`window.testImport = importBackup(new File([${JSON.stringify(backup)}], 'tiku.json', {type:'application/json'})); true`);
+    await until(phone, "document.querySelector('#confirmBackdrop').classList.contains('show')", "homepage import confirms backup");
+    await click(phone, "#confirmOkBtn", true);
+    await phone.ev("window.testImport");
+    await practice(phone, base);
+    await openNote(phone, true);
+    await until(phone, `${body}.querySelector('img')?.complete && ${body}.textContent.includes('手机离线修改')`, "restored image and text reopen");
+
+    for (const width of [320, 430]) {
+      const narrow = await open(width, 844, 1);
+      browsers.push(narrow);
+      await practice(narrow, base);
+      await openNote(narrow, true);
+      await click(narrow, action, true);
+      assert.ok(await narrow.ev(`(() => {
+        const sheet = document.querySelector('#questionNote');
+        const rect = sheet.getBoundingClientRect();
+        return rect.left >= -1 && rect.right <= innerWidth+1 &&
+          document.documentElement.scrollWidth <= innerWidth && document.activeElement.tagName==='TEXTAREA';
+      })()`), "editor fits a " + width + "px touch viewport");
+      checks++;
+      await closeNote(narrow, true);
+      narrow.close();
+    }
+    for (const browser of browsers) assert.deepEqual(browser.errors, []);
+    console.log("本题笔记专项通过 " + checks + " 项");
+  } finally {
+    for (const browser of browsers) browser.close();
+    site.close();
+    redis.close();
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

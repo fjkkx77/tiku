@@ -27,7 +27,7 @@
 })();
 </script>
 <title>刷题合集</title>
-<link rel="stylesheet" href="assets/sync-panel.css?v=d147a6b734">
+<link rel="stylesheet" href="assets/sync-panel.css?v=6a33edd6c6">
 <style>
   /* 外观＝2026-10-15 之前的样子（2026-10-16 用户看过 iOS 风格改版后决定回到原来的界面风格，只保留新的逻辑和交互） */
   :root{ --primary:#3b82f6; --primary-dark:#2563eb; --bg:#f3f4f6; --text:#1f2937; --muted:#6b7280; --border:#e5e7eb; --danger:#dc2626; --press:#eef2f7; --ease:cubic-bezier(.2,.9,.3,1); }
@@ -314,7 +314,7 @@
   <div class="list" id="list"></div>
   <div class="empty-note" id="orderHint">左滑科目可置顶 · 手机长按、电脑拖动可排序</div>
   <input type="file" id="importFile" accept=".json,application/json" hidden>
-  <div class="backup-note"><span id="lastExport">上次导出：从未</span>。<span id="backupWhere">错题本和练习记录只存在这台设备的这个浏览器里：清一次浏览器数据、或很久没打开，都可能全没。</span><br>隔一阵点右上角 ⋯ 里的「导出备份」，存下的那个文件可以在任何设备上用「导入备份」导回来（导入是合并，不会冲掉已有的）。</div>
+  <div class="backup-note"><span id="lastExport">上次导出：从未</span>。<span id="backupWhere">错题本、练习记录和本题笔记目前存在这台设备的浏览器里。</span><br>「导出备份」会保存错题、练习记录和笔记图文。换设备时可用「导入备份」合并回来。</div>
 </div>
 
 <div class="batch-bar" id="batchBar">
@@ -335,11 +335,12 @@
   </div>
 </div>
 
-<script src="assets/sync-core.js?v=d147a6b734"></script>
-<script src="assets/sync-client.js?v=d147a6b734"></script>
-<script src="assets/sync-panel.js?v=d147a6b734"></script>
-<script src="assets/tiku-sync.js?v=d147a6b734"></script>
-<script src="assets/passes.js?v=d147a6b734"></script>
+<script src="assets/sync-core.js?v=6a33edd6c6"></script>
+<script src="assets/sync-client.js?v=6a33edd6c6"></script>
+<script src="assets/sync-panel.js?v=6a33edd6c6"></script>
+<script src="assets/tiku-sync.js?v=6a33edd6c6"></script>
+<script src="assets/notes-store.js?v=6a33edd6c6"></script>
+<script src="assets/passes.js?v=6a33edd6c6"></script>
 <script src="assets/drag.js?v=2.2.0"></script>
 <script>
 /* 李婧老师每日单词背诵（2026-11-08 起，用户每天发当天的词）：下面这段由 CodeProjects/lijing-daily/build_daily.py 自动改写，别手改。
@@ -989,8 +990,8 @@ function paintSync() {
   const T = window.TikuSync; if (!T) return;
   SyncPanel.paintLine($('syncLine'), T.client);
   $('backupWhere').textContent = T.client.active()
-    ? '已开启多设备同步：在这台设备上的改动会自动传到其他设备，导出备份可以再留一份离线副本。'
-    : '错题本和练习记录只存在这台设备的这个浏览器里：清一次浏览器数据、或很久没打开，都可能全没。';
+    ? '已开启多设备同步。同一同步码的设备可以看到错题、练习记录和笔记图文。'
+    : '错题本、练习记录和本题笔记目前存在这台设备的浏览器里。';
 }
 /* 面板只建一次、绑一次，每次打开挂进新的底部面板里：SyncPanel.bind 会给同步状态加一个监听、没有解绑的办法，
    每次打开都重建的话，关掉的面板还挂在监听上、越攒越多（/code-review 指出） */
@@ -1642,7 +1643,11 @@ function renderLastExport() {
   const n = Math.round((day(Date.now()) - day(t)) / 86400000);
   el.textContent = '上次导出：' + (n <= 0 ? '今天' : n === 1 ? '昨天' : n + ' 天前');
 }
-function exportBackup() {
+async function exportBackup() {
+  let backup = { notes: [], complete: true };
+  try {
+    if (window.TikuNotes) backup = await TikuNotes.exportNotes();
+  } catch { notify('读取本题笔记失败，请稍后再导出'); return; }
   const items = {};
   let wrong = 0, hist = 0;
   backupKeys().forEach(function(k){
@@ -1651,17 +1656,18 @@ function exportBackup() {
     items[k] = v;
     try { const j = JSON.parse(v); if (/_wrongbook$/.test(k) && j && typeof j === 'object') wrong += Object.keys(j).length; if (/_history$/.test(k) && Array.isArray(j)) hist += j.length; } catch(e) {}
   });
-  if (!Object.keys(items).length) { notify('现在还没有任何数据可以导出'); return; }
+  if (!Object.keys(items).length && !backup.notes.length) { notify(backup.complete ? '现在还没有任何数据可以导出' : '云端笔记暂不可读，请联网后再导出'); return; }
   const d = new Date();
   const name = '刷题合集备份_' + d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + '.json';
-  const blob = new Blob([JSON.stringify({ app: 'tiku', version: 1, exportedAt: d.getTime(), items: items })], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ app: 'tiku', version: 1, exportedAt: d.getTime(), items: items, notes: backup.notes })], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(function(){ URL.revokeObjectURL(url); }, 2000);
   try { localStorage.setItem(LAST_EXPORT_KEY, String(d.getTime())); } catch(e) {}
   renderLastExport();
-  notify('已导出：' + wrong + ' 道错题、' + hist + ' 条练习记录');
+  const noteCount = backup.notes.filter(note => note.blocks.length || note.alternate?.length).length;
+  notify('已导出：' + wrong + ' 道错题、' + hist + ' 条练习记录' + (noteCount ? '、' + noteCount + ' 条笔记' : '') + (backup.complete ? '' : '（云端笔记未核对）'));
 }
 function parseJSON(s, def) { try { const v = JSON.parse(s); return v == null ? def : v; } catch(e) { return def; } }
 function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -1734,19 +1740,30 @@ async function importBackup(file) {
   try { text = await file.text(); } catch(e) { notify('这个文件读不出来'); return; }
   const data = parseJSON(text, null);
   if (!isObj(data) || data.app !== 'tiku' || !isObj(data.items)) { notify('这不是刷题合集导出的备份文件'); return; }
+  let notes = [];
+  if (data.notes !== undefined) {
+    try { notes = TikuNotes.checkBackup(data.notes); }
+    catch { notify('备份里的笔记或图片格式有误'); return; }
+  }
+  const noteCount = notes.filter(note => note.blocks.length || note.alternate?.length).length;
   const allowed = backupKeys();
   const keys = Object.keys(data.items).filter(function(k){ return allowed.indexOf(k) >= 0 && typeof data.items[k] === 'string'; });
-  if (!keys.length) { notify('备份文件里没有可以导入的内容'); return; }
+  if (!keys.length && !notes.length) { notify('备份文件里没有可以导入的内容'); return; }
   let wrong = 0, hist = 0;
   keys.forEach(function(k){ const j = parseJSON(data.items[k], null); if (/_wrongbook$/.test(k) && isObj(j)) wrong += Object.keys(j).length; if (/_history$/.test(k) && Array.isArray(j)) hist += j.length; });
   const when = data.exportedAt ? new Date(Number(data.exportedAt)) : null;
   const whenText = when && !isNaN(when) ? (when.getFullYear() + '-' + pad2(when.getMonth() + 1) + '-' + pad2(when.getDate()) + ' 导出的') : '';
-  if (!await showConfirm('这份备份' + (whenText ? '是 ' + whenText : '') + '，里面有 ' + wrong + ' 道错题、' + hist + ' 条练习记录。\n导入是「合并」：本机已有的不会被冲掉，同一道错题留较新的那条。\n确定导入吗？', '导入')) return;
+  if (!await showConfirm('这份备份' + (whenText ? '是 ' + whenText : '') + '，里面有 ' + wrong + ' 道错题、' + hist + ' 条练习记录' + (noteCount ? '、' + noteCount + ' 条笔记' : '') + '。\n导入是「合并」：同一道题的错题与笔记记录留较新的那条。\n确定导入吗？', '导入')) return;
+  let addN = 0;
+  if (notes.length) {
+    try { addN = await TikuNotes.importNotes(notes); }
+    catch { notify('笔记导入失败，请检查本机可用空间后重试'); return; }
+  }
   let addW = 0, addH = 0;
   keys.sort(function(x, y){ return (/_wbremoved$/.test(y) ? 1 : 0) - (/_wbremoved$/.test(x) ? 1 : 0); });   // 先合并移出记号，再合并错题本
   keys.forEach(function(k){ const n = mergeItem(k, data.items[k]); if (/_wrongbook$/.test(k)) addW += n; if (/_history$/.test(k)) addH += n; });
   render();
-  notify('导入完成：新增或更新 ' + addW + ' 道错题、' + addH + ' 条练习记录');
+  notify('导入完成：新增或更新 ' + addW + ' 道错题、' + addH + ' 条练习记录' + (notes.length ? '、' + addN + ' 条笔记' : ''));
 }
 $('importFile').addEventListener('change', function(e){
   const f = e.target.files && e.target.files[0];

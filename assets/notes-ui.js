@@ -1,0 +1,477 @@
+(function () {
+  "use strict";
+  const store = window.TikuNotes;
+  if (!store) return;
+
+  function dataURL(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function prepareImage(file) {
+    if (file.size <= 230 * 1024 && /^image\/(?:png|jpeg|webp)$/.test(file.type)) return dataURL(file);
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      const ctx = canvas.getContext("2d");
+      let scale = Math.min(1, 1800 / Math.max(image.naturalWidth, image.naturalHeight));
+      for (let attempt = 0; attempt < 7; attempt++, scale *= .8) {
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", .87));
+        if (blob && blob.size <= 230 * 1024) return dataURL(blob);
+      }
+      throw new Error("图片仍然太大，请裁小后再添加。");
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  function create({ trigger, log, beforeOpen }) {
+    const panel = document.createElement("dialog");
+    panel.className = "question-note";
+    panel.id = "questionNote";
+    panel.setAttribute("aria-labelledby", "questionNoteTitle");
+    panel.innerHTML = `
+      <section class="question-note-sheet">
+        <div class="question-note-head">
+          <button class="question-note-close" type="button" aria-label="关闭本题笔记" autofocus>×</button>
+          <div><h2 id="questionNoteTitle">本题笔记</h2><p class="question-note-caption"></p></div>
+          <button class="question-note-action" type="button">编辑</button>
+        </div>
+        <div class="question-note-body"></div>
+        <footer class="question-note-footer">
+          <p class="question-note-status" role="status"></p>
+          <button type="button" class="question-note-add" hidden>添加图片</button>
+          <input type="file" accept="image/*" multiple hidden>
+        </footer>
+      </section>`;
+    const zoom = document.createElement("dialog");
+    zoom.className = "question-note-picture";
+    zoom.setAttribute("aria-label", "查看笔记图片");
+    zoom.innerHTML = '<button type="button" aria-label="关闭图片" autofocus>×</button><img alt="笔记图片">';
+    const capture = document.createElement("button");
+    capture.type = "button";
+    capture.className = "question-note-capture";
+    capture.textContent = "添加到笔记";
+    capture.hidden = true;
+    const toast = document.createElement("div");
+    toast.className = "question-note-toast";
+    toast.setAttribute("role", "status");
+    document.body.append(panel, zoom, capture, toast);
+
+    const close = panel.querySelector(".question-note-close");
+    const action = panel.querySelector(".question-note-action");
+    const body = panel.querySelector(".question-note-body");
+    const caption = panel.querySelector(".question-note-caption");
+    const status = panel.querySelector(".question-note-status");
+    const add = panel.querySelector(".question-note-add");
+    const file = panel.querySelector('input[type="file"]');
+    const picture = zoom.querySelector("img");
+    let current, opened, ctx, record, selected, toastTimer, closeTimer, touchY;
+    let caret, editBase, editing = false, busy = false, heldPointer, frame = 0;
+
+    function notify(message) {
+      toast.textContent = message;
+      toast.classList.add("visible");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("visible"), 2300);
+    }
+
+    function preview(src, focusTarget) {
+      picture.src = src;
+      zoom.showModal();
+      zoom.addEventListener("close", () => { picture.removeAttribute("src"); focusTarget.focus({ preventScroll: true }); }, { once: true });
+    }
+    zoom.querySelector("button").onclick = () => zoom.close();
+    zoom.addEventListener("click", event => { if (event.target === zoom) zoom.close(); });
+
+    function makeBlock(block, editable) {
+      const item = document.createElement(block.type === "quote" ? "blockquote" : "div");
+      item.className = "question-note-block " + block.type;
+      if (block.type === "image") {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "question-note-thumbnail";
+        button.setAttribute("aria-label", "放大笔记图片");
+        const image = new Image();
+        image.src = block.value;
+        image.alt = "笔记图片";
+        button.append(image);
+        button.onclick = () => preview(block.value, button);
+        item.append(button);
+        if (editable) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "question-note-remove";
+          remove.textContent = "移除图片";
+          remove.onclick = () => { item.remove(); caret = null; status.textContent = ""; };
+          item.append(remove);
+        }
+      } else if (editable) {
+        const input = document.createElement("textarea");
+        input.rows = Math.min(9, Math.max(3, block.value.split("\n").length + 1));
+        input.value = block.value;
+        input.maxLength = store.limits.characters;
+        input.placeholder = "写下你的理解或易错点…";
+        input.setAttribute("aria-label", block.type === "quote" ? "AI 回答摘录" : "笔记文字");
+        for (const event of ["focus", "input", "click", "keyup", "select"]) input.addEventListener(event, () => remember(input));
+        input.addEventListener("paste", event => {
+          const pasted = [...event.clipboardData.files].filter(item => item.type.startsWith("image/"));
+          if (!pasted.length) return;
+          event.preventDefault();
+          remember(input);
+          insertImages(pasted);
+        });
+        item.append(input);
+      } else item.textContent = block.value;
+      item.dataset.type = block.type;
+      return item;
+    }
+
+    function appendBlocks(blocks, editable) {
+      blocks.forEach(block => body.append(makeBlock(block, editable)));
+    }
+
+    function showRead(note = record) {
+      editing = false;
+      body.replaceChildren();
+      action.disabled = !ctx || busy;
+      action.textContent = note?.blocks.length ? "编辑" : "写笔记";
+      add.hidden = true;
+      if (note?.blocks.length) appendBlocks(note.blocks, false);
+      else {
+        const empty = document.createElement("p");
+        empty.className = "question-note-empty";
+        empty.textContent = "这道题还没有笔记。";
+        body.append(empty);
+      }
+      if (note?.conflict) renderConflict(note.conflict);
+      status.textContent = ctx?.code && note?.pending && !note.conflict ? "已存本机 · 等待同步" : "";
+    }
+
+    function renderConflict(other) {
+      const box = document.createElement("section");
+      box.className = "question-note-conflict";
+      const label = document.createElement("p");
+      label.textContent = other.imported ? "备份里还有一个版本，请选择要保留的版本。" : "另一台设备也改了这条笔记，请选择要保留的版本。";
+      const details = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = other.imported ? "查看备份里的另一个版本" : "查看另一台的版本";
+      details.append(summary);
+      other.blocks.forEach(block => details.append(makeBlock(block, false)));
+      if (!other.blocks.length) details.append("另一台已删除本题笔记。");
+      box.append(label, details);
+      for (const [mine, name] of [[true, "保留本机版本"], [false, other.imported ? "使用备份里的另一个版本" : "使用另一台的版本"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = name;
+        button.onclick = async () => {
+          const id = opened?.id;
+          button.disabled = true;
+          try {
+            const updated = await store.resolveConflict(ctx, id, mine);
+            if (opened?.id === id) { record = updated; showRead(); }
+          } catch { status.textContent = "选择未保存，请稍后再试。"; }
+          finally { button.disabled = false; }
+        };
+        box.append(button);
+      }
+      body.append(box);
+    }
+
+    function remember(input) {
+      caret = { input, start: input.selectionStart, end: input.selectionEnd, value: input.value };
+    }
+
+    function showEdit() {
+      if (!ctx || busy) return;
+      editing = true;
+      editBase = record?.op || "";
+      caret = null;
+      action.textContent = "保存";
+      add.hidden = false;
+      body.replaceChildren();
+      appendBlocks(record?.blocks || [], true);
+      if (!body.querySelector("textarea") || body.lastElementChild.dataset.type === "image") {
+        appendBlocks([{ type: "text", value: "" }], true);
+      }
+      status.textContent = "支持粘贴截图或选择图片";
+      const input = body.querySelector("textarea");
+      body.scrollTop = 0;
+      input.focus({ preventScroll: true });
+    }
+
+    function gather() {
+      return [...body.children].map(el => ({
+        type: el.dataset.type,
+        value: el.dataset.type === "image" ? el.querySelector("img").src : el.querySelector("textarea").value
+      })).filter(block => block.value.trim());
+    }
+
+    async function insertImages(files) {
+      if (!editing || busy || !files.length) return;
+      if (body.querySelectorAll(".question-note-block.image").length + files.length > store.limits.images) {
+        status.textContent = "一道题最多放 8 张图片。";
+        return;
+      }
+      const owner = opened;
+      const at = caret;
+      busy = action.disabled = add.disabled = true;
+      status.textContent = "正在处理图片…";
+      try {
+        const pictures = [];
+        for (const item of files) pictures.push(makeBlock({ type: "image", value: await prepareImage(item) }, true));
+        if (owner !== opened || !editing || !panel.open) return;
+        const location = at?.input.isConnected ? at.input.parentElement : null;
+        if (location && at.input.value === at.value) {
+          const previous = at.value;
+          const end = makeBlock({ type: location.dataset.type, value: previous.slice(at.end) }, true);
+          at.input.value = previous.slice(0, at.start);
+          location.after(...pictures, end);
+          const next = end.querySelector("textarea");
+          caret = { input: next, start: 0, end: 0, value: next.value };
+        } else {
+          body.append(...pictures, makeBlock({ type: "text", value: "" }, true));
+        }
+        pictures[0].scrollIntoView({ block: "nearest" });
+        status.textContent = "图片已插入";
+      } catch { status.textContent = "这张图没有加进来。请试试较小的 JPG、PNG 或 WebP 图片。"; }
+      finally { busy = action.disabled = add.disabled = false; }
+    }
+
+    add.onclick = () => file.click();
+    file.onchange = () => {
+      const files = [...file.files];
+      file.value = "";
+      insertImages(files);
+    };
+    action.onclick = async () => {
+      if (!editing) { showEdit(); return; }
+      const owner = opened;
+      const blocks = gather();
+      busy = action.disabled = add.disabled = true;
+      try {
+        const next = await store.save(ctx, owner.id, () => blocks, editBase);
+        if (opened === owner) {
+          record = next;
+          showRead();
+          if (!status.textContent) status.textContent = "本题笔记已保存";
+        }
+      } catch (error) { status.textContent = error.message || "保存失败，编辑内容仍在。"; }
+      finally { busy = action.disabled = add.disabled = false; }
+    };
+
+    function keyboardFit() {
+      const viewport = window.visualViewport;
+      const focused = panel.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
+      const inset = viewport && focused ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
+      panel.style.setProperty("--note-keyboard", inset + "px");
+      if (inset) document.activeElement.scrollIntoView({ block: "nearest" });
+    }
+    window.visualViewport?.addEventListener("resize", keyboardFit);
+    window.visualViewport?.addEventListener("scroll", keyboardFit);
+    panel.addEventListener("focusout", () => requestAnimationFrame(keyboardFit));
+    panel.addEventListener("touchstart", event => { touchY = event.touches[0]?.clientY; }, { passive: true });
+    panel.addEventListener("touchmove", event => {
+      const point = event.touches[0];
+      if (!point || event.touches.length !== 1 || touchY === undefined) return;
+      const distance = point.clientY - touchY;
+      if (Math.abs(distance) < 4) return;
+      touchY = point.clientY;
+      let target = document.elementFromPoint(point.clientX, point.clientY);
+      while (target && panel.contains(target) && target !== panel) {
+        if (/(auto|scroll)/.test(getComputedStyle(target).overflowY) &&
+            (distance > 0 ? target.scrollTop > 0 : target.scrollTop + target.clientHeight < target.scrollHeight - 1)) return;
+        target = target.parentElement;
+      }
+      if (event.cancelable) event.preventDefault();
+    }, { passive: false });
+
+    function hide(force = false) {
+      if (!panel.open || (busy && !force)) return;
+      if (editing && !force && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
+          !window.confirm("放弃这次没有保存的修改？")) return;
+      if (zoom.open) zoom.close();
+      editing = false;
+      opened = null;
+      panel.classList.remove("visible");
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (!opened && panel.open) {
+          panel.close();
+          document.documentElement.style.removeProperty("--note-scrollbar");
+          trigger.focus({ preventScroll: true });
+        }
+      }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160);
+    }
+    close.onclick = () => hide();
+    panel.addEventListener("cancel", event => { event.preventDefault(); hide(); });
+    panel.addEventListener("click", event => { if (event.target === panel) hide(); });
+
+    async function updateMarker(target = current) {
+      if (!target) return;
+      const c = await store.context();
+      const note = await store.read(c, target.id);
+      if (target === current) {
+        const exists = Boolean(note?.blocks.length);
+        trigger.classList.toggle("has-note", exists);
+        trigger.setAttribute("aria-label", exists ? "本题笔记，已有内容" : "本题笔记");
+      }
+    }
+
+    async function reloadOpen(target = opened, remote = true) {
+      if (!target) return;
+      const owner = await store.context();
+      const saved = await store.read(owner, target.id);
+      if (target !== opened) return;
+      if (!editing) { ctx = owner; record = saved; showRead(); }
+      if (!remote || !owner.code) return;
+      try {
+        const latest = await store.sync(owner, target.id);
+        if (target === opened && !editing) { record = latest; showRead(); }
+      } catch {
+        if (target === opened && !editing) status.textContent = "暂未连上云端，正在显示本机笔记。";
+      }
+    }
+
+    trigger.onclick = () => {
+      if (!current) return;
+      beforeOpen();
+      clearTimeout(closeTimer);
+      opened = current;
+      caret = record = ctx = null;
+      caption.textContent = current.caption;
+      showRead();
+      status.textContent = "正在读取…";
+      if (!panel.open) {
+        document.documentElement.style.setProperty("--note-scrollbar", innerWidth - document.documentElement.clientWidth + "px");
+        panel.showModal();
+      }
+      requestAnimationFrame(() => { if (opened) panel.classList.add("visible"); });
+      reloadOpen().catch(() => { status.textContent = "无法读取笔记存储，请稍后再试。"; });
+    };
+
+    function captureSelection() {
+      if (heldPointer || capture.matches(":focus")) return;
+      const selection = getSelection();
+      if (!current || panel.open || !selection || selection.isCollapsed || !selection.rangeCount) {
+        clearCapture();
+        return;
+      }
+      const range = selection.getRangeAt(0);
+      const answerOf = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(".tutor-answer");
+      const answer = answerOf(range.startContainer);
+      if (!answer || answer !== answerOf(range.endContainer) || !log.contains(answer)) { clearCapture(); return; }
+      const text = selection.toString().trim();
+      const clip = log.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const topEdge = vv?.offsetTop || 0;
+      const bottomEdge = topEdge + (vv?.height || innerHeight);
+      const leftEdge = vv?.offsetLeft || 0;
+      const rightEdge = leftEdge + (vv?.width || innerWidth);
+      const ends = [...range.getClientRects()].filter(rect => rect.width && rect.height &&
+        rect.bottom > Math.max(clip.top, topEdge) && rect.top < Math.min(clip.bottom, bottomEdge));
+      if (!text || !ends.length) { clearCapture(); return; }
+      const end = ends.at(-1);
+      selected = { target: current, text };
+      capture.hidden = false;
+      const width = capture.offsetWidth;
+      const height = capture.offsetHeight;
+      const touch = matchMedia("(pointer: coarse)").matches;
+      const pad = 8;
+      const side = end.right + pad;
+      if (side + width + pad <= rightEdge && side + width <= clip.right) {
+        const center = Math.max(topEdge + pad, Math.min(end.top + (end.height - height) / 2, bottomEdge - height - pad));
+        capture.style.left = side + "px";
+        capture.style.top = center + "px";
+        return;
+      }
+      const below = Math.min(end.bottom, clip.bottom) + (touch ? 22 : pad);
+      const y = below + height + pad <= bottomEdge ? below : Math.max(topEdge + pad, Math.max(end.top, clip.top) - height - pad);
+      const anchor = touch ? end.left + (end.width - width) / 2 : end.right - width;
+      capture.style.left = Math.max(leftEdge + pad, Math.min(anchor, rightEdge - width - pad)) + "px";
+      capture.style.top = y + "px";
+    }
+
+    function clearCapture() { selected = null; capture.hidden = true; }
+    function scheduleCapture() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(captureSelection);
+    }
+    document.addEventListener("selectionchange", scheduleCapture);
+    document.addEventListener("scroll", scheduleCapture, { capture: true, passive: true });
+    window.visualViewport?.addEventListener("resize", scheduleCapture);
+    window.visualViewport?.addEventListener("scroll", scheduleCapture);
+    capture.addEventListener("pointerdown", event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      heldPointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      event.preventDefault();
+    });
+    window.addEventListener("pointerup", event => {
+      if (heldPointer?.id !== event.pointerId) return;
+      const down = heldPointer;
+      heldPointer = null;
+      // WebKit 在文本选区仍高亮时只派发触摸松手，未必还会发 click。
+      if (event.pointerType !== "mouse" && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 12 &&
+          capture.contains(document.elementFromPoint(event.clientX, event.clientY))) saveSelection();
+      scheduleCapture();
+    });
+    window.addEventListener("pointercancel", event => {
+      if (heldPointer?.id === event.pointerId) { heldPointer = null; scheduleCapture(); }
+    });
+    capture.addEventListener("blur", scheduleCapture);
+    async function saveSelection() {
+      const choice = selected;
+      if (!choice || choice.target !== current) return;
+      beforeOpen();
+      clearCapture();
+      getSelection()?.removeAllRanges();
+      if (choice.text.length > store.limits.characters) { notify("选中的文字太长，请分段添加。"); return; }
+      try {
+        const c = await store.context();
+        if (!(await store.read(c, choice.target.id)) && c.code) await store.sync(c, choice.target.id).catch(() => {});
+        await store.save(c, choice.target.id, blocks => [...blocks, { type: "quote", value: choice.text }]);
+        notify("已添加到本题笔记");
+      } catch (error) { notify(error.message || "没有添加成功，请再试一次。"); }
+    }
+    capture.onclick = saveSelection;
+
+    window.addEventListener("tiku-note-changed", event => {
+      if (event.detail.id === current?.id) updateMarker().catch(() => {});
+      if (event.detail.id === opened?.id && !editing) reloadOpen(opened, false).catch(() => {});
+    });
+    window.addEventListener("tiku-note-scope", () => {
+      hide(true);
+      updateMarker().catch(() => {});
+    });
+    function refreshOpen() { if (opened && !editing && !document.hidden) reloadOpen().catch(() => {}); }
+    window.addEventListener("online", refreshOpen);
+    window.addEventListener("focus", refreshOpen);
+    document.addEventListener("visibilitychange", refreshOpen);
+    setInterval(refreshOpen, 30000);
+
+    return {
+      setQuestion(id, name) {
+        if (current && current.id === id && current.caption === name) return;
+        if (opened) hide(true);
+        heldPointer = null;
+        clearCapture();
+        current = id ? { id, caption: name } : null;
+        trigger.hidden = !current;
+        trigger.classList.remove("has-note");
+        trigger.setAttribute("aria-label", "本题笔记");
+        updateMarker().catch(() => {});
+      }
+    };
+  }
+  window.TikuNoteUI = { create };
+})();
