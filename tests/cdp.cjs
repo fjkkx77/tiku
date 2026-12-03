@@ -64,6 +64,8 @@ async function open(w, h, scale, opts) {
     if (r.exceptionDetails) throw new Error('EVAL ' + JSON.stringify(r.exceptionDetails.exception && r.exceptionDetails.exception.description));
     return r.result.value; };
   await send('Runtime.enable'); await send('Page.enable');
+  // 备份用例检查生成的 Blob，浏览器无需把模拟数据放进用户的下载目录。
+  await send('Browser.setDownloadBehavior', { behavior: 'deny' });
   await send('Page.addScriptToEvaluateOnNewDocument', { source: 'window.__alerts=[];window.alert=function(m){window.__alerts.push(String(m))};window.confirm=function(){return true};' + (opts && opts.autoPlace ? '' : 'window.__noAutoPlace=true;') });
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: scale || 2, mobile: (w < 900), screenWidth: w, screenHeight: h });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });

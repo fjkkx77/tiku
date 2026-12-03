@@ -102,7 +102,10 @@ async function runPasses(BASE, ok) {
       let blob=null;const orig=URL.createObjectURL;URL.createObjectURL=b=>{blob=b;return orig.call(URL,b);};await exportBackup();const text=await blob.text();
       const has=Object.keys(JSON.parse(text).items).includes("lijingdailyvocabquiz_passes");
       localStorage.setItem("lijingdailyvocabquiz_passes",JSON.stringify({"1800000000000|11月11日":1}));localStorage.removeItem("lijingdailyvocabquiz_history");
-      const p=importBackup(new File([text],"b.json"));await w(60);document.getElementById("confirmOkBtn").click();await p;
+      const p=importBackup(new File([text],"b.json"));
+      for(let i=0;i<100&&!confirmOpen();i++)await w(20);
+      if(!confirmOpen())throw new Error("刷完次数备份导入确认未显示");
+      document.getElementById("confirmOkBtn").click();await p;
       return {has,keys:Object.keys(JSON.parse(localStorage.lijingdailyvocabquiz_passes)).sort()};})()`);
     ok(r.has && JSON.stringify(r.keys) === '["1600000000000|11月10日","1700000000001|11月8日","1800000000000|11月11日"]', '导出备份带上遍数；导入时跟本机的取并集', r);
 

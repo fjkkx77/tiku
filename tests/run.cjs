@@ -605,10 +605,13 @@ function serve() {
       const allowed=Object.keys(JSON.parse(text).items);
       localStorage.removeItem("osquiz_wrongbook");localStorage.removeItem("osquiz_history");
       localStorage.setItem("osquiz_wrongbook",JSON.stringify({q1:{cat:"a",text:"t1",wrongCount:9,lastWrongAt:999},q7:{cat:"a",text:"t7",wrongCount:1,lastWrongAt:50}}));
-      const imp=async()=>{const p=importBackup(new File([text],"b.json"));await w(60);document.getElementById("confirmOkBtn").click();await p;};
-      await imp();await imp();
+      const imp=async(contents)=>{const p=importBackup(new File([contents],"b.json"));
+        for(let i=0;i<100&&!confirmOpen();i++)await w(20);
+        if(!confirmOpen())throw new Error("备份导入确认未显示");
+        document.getElementById("confirmOkBtn").click();await p;};
+      await imp(text);await imp(text);
       const wb=JSON.parse(localStorage.getItem("osquiz_wrongbook")),h=JSON.parse(localStorage.getItem("osquiz_history"));
-      const bad=importBackup(new File(['{"app":"tiku","version":1,"items":{"evil_key":"1","tiku_folders":"null"}}'],"x.json"));await w(60);if(document.getElementById("confirmBackdrop").classList.contains("show"))document.getElementById("confirmOkBtn").click();await bad;
+      await imp('{"app":"tiku","version":1,"items":{"evil_key":"1","tiku_folders":"null"}}');
       return {allowed,ids:Object.keys(wb).sort(),q1:wb.q1.wrongCount,h:h.map(x=>x.date),evil:localStorage.getItem("evil_key"),other:localStorage.getItem("other_project_secret"),cards:document.querySelectorAll("#list .item[data-key]").length};})()`);
     ok(!r.allowed.includes('other_project_secret') && r.allowed.includes('osquiz_wrongbook'), '导出备份：只装刷题站自己的数据，不带同域名下别的项目的', r.allowed);
     ok(JSON.stringify(r.ids) === '["q1","q2","q7"]' && r.q1 === 9 && JSON.stringify(r.h) === '[5,3]', '导入备份：是合并（本机较新的留着、缺的补上），导入两次也不翻倍', r);
@@ -617,7 +620,10 @@ function serve() {
     r = await c.ev(`(async()=>{const w=ms=>new Promise(r=>setTimeout(r,ms));localStorage.clear();
       localStorage.setItem("osquiz_wbremoved",JSON.stringify({q1:500}));
       const text=JSON.stringify({app:"tiku",version:1,items:{"osquiz_wrongbook":JSON.stringify({q1:{cat:"a",text:"t",lastWrongAt:100},q2:{cat:"a",text:"t",lastWrongAt:900}})}});
-      const p=importBackup(new File([text],"b.json"));await w(60);document.getElementById("confirmOkBtn").click();await p;
+      const p=importBackup(new File([text],"b.json"));
+      for(let i=0;i<100&&!confirmOpen();i++)await w(20);
+      if(!confirmOpen())throw new Error("旧版备份导入确认未显示");
+      document.getElementById("confirmOkBtn").click();await p;
       return Object.keys(JSON.parse(localStorage.getItem("osquiz_wrongbook")||"{}")).sort();})()`);
     ok(JSON.stringify(r) === '["q2"]', '导入备份：本机移出过的题，比移出时间旧的不复活', r);
     await c.ev('localStorage.clear()');

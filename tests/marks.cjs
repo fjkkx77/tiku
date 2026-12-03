@@ -166,7 +166,10 @@ async function runMarks(BASE, ok) {
       const has=Object.keys(JSON.parse(text).items).includes("cet4vocabquiz_marks");
       const k=Object.keys(JSON.parse(localStorage.cet4vocabquiz_marks))[0];
       localStorage.cet4vocabquiz_marks=JSON.stringify({[k]:{s:"know",t:1,c:"DAY 2"}});
-      const p=importBackup(new File([text],"b.json"));await w(60);document.getElementById("confirmOkBtn").click();await p;
+      const p=importBackup(new File([text],"b.json"));
+      for(let i=0;i<100&&!confirmOpen();i++)await w(20);
+      if(!confirmOpen())throw new Error("标记备份导入确认未显示");
+      document.getElementById("confirmOkBtn").click();await p;
       const m=JSON.parse(localStorage.cet4vocabquiz_marks);
       return {has,n:Object.keys(m).length,k:m[k].s};})()`);
     ok(r.has && r.n === 3 && r.k === 'dunno', '导出备份带上标记；导入合并时同一题留后标的那个', r);
