@@ -133,6 +133,11 @@ async function main() {
     await openNote(desktop, false);
     await click(desktop, action);
     await until(desktop, "document.activeElement.tagName==='TEXTAREA'", "edit focuses immediately");
+    const singleLine = await desktop.ev("document.activeElement.getBoundingClientRect().height");
+    assert.ok(singleLine < 40, "a new note starts at one line");
+    await desktop.send("Input.insertText", { text: "第一行\n第二行\n第三行\n" });
+    await until(desktop, `document.activeElement.getBoundingClientRect().height >= ${singleLine * 3.8}`,
+      "typing and a trailing newline expand the editor");
     await desktop.ev(`(() => {
       const input = document.activeElement;
       input.value = ['第一段：从文件头算起', '第二段：注意偏移量'].join(String.fromCharCode(10));
@@ -147,6 +152,10 @@ async function main() {
       input.dispatchEvent(new ClipboardEvent('paste', {clipboardData:transfer,cancelable:true,bubbles:true}));
     })()`);
     await until(desktop, `${body}.querySelectorAll('img').length===1 && ${body}.querySelectorAll('textarea').length===2`, "paste inserts between two paragraphs");
+    assert.ok(await desktop.ev(`[...${body}.querySelectorAll('textarea')].every(field =>
+      field.getBoundingClientRect().height <= ${singleLine * 2.1} &&
+      getComputedStyle(field).borderTopWidth === '0px')`), "text around an image stays compact and borderless");
+    checks += 2;
     await click(desktop, action);
     await until(desktop, `${body}.querySelector(':scope > .text:first-child').textContent.startsWith('第一段') &&
       ${body}.querySelector(':scope > .image:nth-child(2)') &&
@@ -272,11 +281,14 @@ async function main() {
       await practice(narrow, base);
       await openNote(narrow, true);
       await click(narrow, action, true);
+      await narrow.send("Input.insertText", { text: "手机上的笔记正文".repeat(15) });
       assert.ok(await narrow.ev(`(() => {
         const sheet = document.querySelector('#questionNote');
         const rect = sheet.getBoundingClientRect();
         return rect.left >= -1 && rect.right <= innerWidth+1 &&
-          document.documentElement.scrollWidth <= innerWidth && document.activeElement.tagName==='TEXTAREA';
+          document.documentElement.scrollWidth <= innerWidth && document.activeElement.tagName==='TEXTAREA' &&
+          document.activeElement.getBoundingClientRect().height > 90 &&
+          document.activeElement.scrollHeight <= document.activeElement.clientHeight + 2;
       })()`), "editor fits a " + width + "px touch viewport");
       checks++;
       await closeNote(narrow, true);

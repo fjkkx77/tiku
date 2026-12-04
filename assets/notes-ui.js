@@ -121,11 +121,13 @@
         }
       } else if (editable) {
         const input = document.createElement("textarea");
-        input.rows = Math.min(9, Math.max(3, block.value.split("\n").length + 1));
+        input.rows = 1;
         input.value = block.value;
+        item.dataset.editorValue = input.value;
         input.maxLength = store.limits.characters;
         input.placeholder = "写下你的理解或易错点…";
         input.setAttribute("aria-label", block.type === "quote" ? "AI 回答摘录" : "笔记文字");
+        input.addEventListener("input", () => { item.dataset.editorValue = input.value; });
         for (const event of ["focus", "input", "click", "keyup", "select"]) input.addEventListener(event, () => remember(input));
         input.addEventListener("paste", event => {
           const pasted = [...event.clipboardData.files].filter(item => item.type.startsWith("image/"));
@@ -278,11 +280,18 @@
       add.hidden = false;
       removeNote.hidden = true;
       body.replaceChildren();
-      appendBlocks(record?.blocks || [], true);
-      if (!body.querySelector("textarea") || body.lastElementChild.dataset.type === "image") {
-        appendBlocks([{ type: "text", value: "" }], true);
+      const blank = { type: "text", value: "" };
+      const blocks = record?.blocks || [];
+      const editableBlocks = [];
+      for (const block of blocks) {
+        if (block.type === "image" && (!editableBlocks.length || editableBlocks.at(-1).type === "image")) {
+          editableBlocks.push(blank);
+        }
+        editableBlocks.push(block);
       }
-      status.textContent = "支持粘贴截图或选择图片";
+      if (!editableBlocks.length || editableBlocks.at(-1).type === "image") editableBlocks.push(blank);
+      appendBlocks(editableBlocks, true);
+      status.textContent = "";
       const input = body.querySelector("textarea");
       body.scrollTop = 0;
       input.focus({ preventScroll: true });
@@ -307,13 +316,17 @@
       status.textContent = "正在处理图片…";
       try {
         const pictures = [];
-        for (const item of files) pictures.push(makeBlock({ type: "image", value: await prepareImage(item) }, true));
+        for (const item of files) {
+          if (pictures.length) pictures.push(makeBlock({ type: "text", value: "" }, true));
+          pictures.push(makeBlock({ type: "image", value: await prepareImage(item) }, true));
+        }
         if (owner !== opened || !editing || !panel.open) return;
         const location = at?.input.isConnected ? at.input.parentElement : null;
         if (location && at.input.value === at.value) {
           const previous = at.value;
           const end = makeBlock({ type: location.dataset.type, value: previous.slice(at.end) }, true);
           at.input.value = previous.slice(0, at.start);
+          location.dataset.editorValue = at.input.value;
           location.after(...pictures, end);
           const next = end.querySelector("textarea");
           caret = { input: next, start: 0, end: 0, value: next.value };

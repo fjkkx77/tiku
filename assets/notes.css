@@ -70,18 +70,43 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note-block { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .question-note-block + .question-note-block { margin-top: .8rem; }
 .question-note-block.quote { margin-inline: 0; padding: .55rem .75rem; border-left: 3px solid #b6cdfa; border-radius: .2rem .5rem .5rem .2rem; background: #f4f7fd; }
+.question-note-block[data-editor-value] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 1rem;
+}
+.question-note-block[data-editor-value]::after,
+.question-note-block textarea {
+  grid-area: 1 / 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.question-note-block[data-editor-value]::after {
+  /* Keep the last line measurable, including when it is empty. */
+  content: attr(data-editor-value) " ";
+  visibility: hidden;
+}
 .question-note-block textarea {
   display: block;
   width: 100%;
-  padding: .6rem .7rem;
-  resize: vertical;
-  border: 1px solid #cad7ec;
-  border-radius: .55rem;
-  background: var(--card);
-  color: var(--text);
-  font: inherit;
-  font-size: 1rem;
+  min-height: 1.65em;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  outline: none;
 }
+.question-note .question-note-block textarea:focus-visible {
+  outline: none;
+  box-shadow: -2px 0 var(--primary-dark);
+}
+.question-note-block:not(:only-child) textarea:not(:focus)::placeholder { color: transparent; }
+.question-note-block[data-editor-value] + .question-note-block[data-editor-value] { margin-top: .35rem; }
 .question-note .question-note-thumbnail { display: block; padding: 0; max-width: 100%; overflow: hidden; background: transparent; line-height: 0; }
 .question-note-thumbnail img { display: block; max-width: 100%; width: auto; max-height: min(50dvh, 24rem); object-fit: contain; }
 .question-note .question-note-remove { background: transparent; color: var(--muted); font-size: .85rem; }
