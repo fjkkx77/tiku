@@ -95,9 +95,43 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   border-top: 1px solid var(--border);
 }
 .question-note-status { margin: 0; color: var(--muted); font-size: .82rem; }
-.question-note-footer:has(.question-note-status:empty):has(.question-note-add[hidden]) { display: none; }
+.question-note-footer:has(.question-note-status:empty):has(.question-note-add[hidden]):has(.question-note-delete[hidden]) { display: none; }
 .question-note [hidden], .question-note-capture[hidden] { display: none; }
-.question-note-add { flex: none; }
+.question-note-add, .question-note-delete { flex: none; margin-inline-start: auto; }
+.question-note .question-note-delete { color: #a32732; background: transparent; }
+.question-note.note-list-view { background: #f1f4f9; }
+.note-list-view .question-note-head { background: transparent; }
+.note-list-view .question-note-body { min-height: min(22rem, 60dvh); }
+.question-note-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 .8rem;
+  border-radius: .85rem;
+  background: var(--card);
+}
+.question-note-list li + li { border-top: 1px solid var(--border); }
+.question-note-list li > button {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  min-height: 4.1rem;
+  padding: .65rem .35rem;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+}
+.question-note-list li > button:is(:hover, :focus-visible) { background: #eff6ff; }
+.question-note-list span { flex: 1; min-width: 0; }
+.question-note-list strong, .question-note-list small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.question-note-list strong { font-size: 1rem; line-height: 1.4; }
+.question-note-list small { margin-top: .2rem; color: var(--muted); font-size: .82rem; }
+.question-note-list img { flex: none; width: 2.65rem; height: 2.65rem; border-radius: .5rem; object-fit: cover; }
 .question-note-conflict { margin-top: .85rem; padding: .6rem .75rem; border: 1px solid #c8dafb; border-radius: .6rem; }
 .question-note-conflict p { margin: 0 0 .4rem; }
 .question-note-conflict summary { padding: .45rem 0; cursor: pointer; color: var(--primary-dark); }

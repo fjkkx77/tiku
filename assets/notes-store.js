@@ -2,7 +2,7 @@
   "use strict";
 
   const limits = { images: 8, imageLength: 320 * 1024, characters: 16000 };
-  const idPattern = /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}$/;
+  const idPattern = /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}(~[a-f0-9]{32})?$/;
   const imagePattern = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
   const activeRequests = new Map();
   const scopes = new Map();
@@ -157,14 +157,30 @@
     return row;
   }
 
+  async function list(ctx, questionId) {
+    const range = IDBKeyRange.bound([ctx.scope, questionId], [ctx.scope, questionId + "~\uffff"]);
+    const rows = await query(ctx, store => store.getAll(range));
+    return rows.filter(row => (row.id === questionId || row.id.startsWith(questionId + "~")) &&
+      (row.blocks.length || row.conflict));
+  }
+
+  async function syncQuestion(ctx, questionId) {
+    if (!ctx.code || !navigator.onLine) return;
+    const { ids } = await call(ctx, "list", { questionId });
+    const noteIds = [...new Set([questionId, ...ids, ...(await list(ctx, questionId)).map(row => row.id)])];
+    for (let start = 0; start < noteIds.length; start += 4) {
+      await Promise.all(noteIds.slice(start, start + 4).map(id => sync(ctx, id)));
+    }
+  }
+
   async function save(ctx, id, edit, expectedOp) {
     const row = await change(ctx, id, before => {
       const newer = expectedOp !== undefined && (before?.op || "") !== expectedOp;
       if (newer && before?.pending) {
-        throw new Error("同一浏览器的另一个页面刚保存了这题，当前草稿仍在。");
+        throw new Error("同一浏览器的另一个页面刚保存了这条笔记，当前草稿仍在。");
       }
       const blocks = edit(before?.blocks || []);
-      if (!validBlocks(blocks)) throw new Error("一题最多放 8 张图片、1.6 万字。请删减一些内容后再保存。");
+      if (!validBlocks(blocks)) throw new Error("一条笔记最多放 8 张图片、1.6 万字。请删减一些内容后再保存。");
       return {
         version: before?.version || 0, blocks, op: crypto.randomUUID(), updatedAt: Date.now(), pending: 1,
         conflict: newer ? before : before?.conflict
@@ -262,7 +278,7 @@
     let complete = !ctx.code;
     if (ctx.code && navigator.onLine) {
       try {
-        const { ids } = await call(ctx, "list");
+        const { ids } = await call(ctx, "list", { includeEntries: true });
         for (let start = 0; start < ids.length; start += 4) {
           await Promise.all(ids.slice(start, start + 4).map(id => sync(ctx, id)));
         }
@@ -338,5 +354,5 @@
   setInterval(() => { if (!document.hidden) retry(); }, 30000);
   retry();
 
-  window.TikuNotes = { limits, hasCachedNotes, context, read, save, sync, resolveConflict, exportNotes, checkBackup, importNotes };
+  window.TikuNotes = { limits, hasCachedNotes, context, read, list, save, sync, syncQuestion, resolveConflict, exportNotes, checkBackup, importNotes };
 })();

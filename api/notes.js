@@ -1,6 +1,6 @@
 const { creds, redis, keyOf, cleanCode, cors, send } = require("../lib/tiku-storage");
 
-// 每题一个版本，图文一次写入。删除只留下版本，防止旧设备把笔记传回来。
+// 每条笔记独立版本，图文一次写入。删除只留下版本，防止旧设备把笔记传回来。
 const SAVE_NOTE = [
   "local old = redis.call('HGET', KEYS[1], ARGV[1])",
   "local version = 0",
@@ -13,7 +13,9 @@ const SAVE_NOTE = [
   "return {1, ARGV[4]}"
 ].join("\n");
 
-const validId = value => typeof value === "string" && /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}$/.test(value);
+const questionPattern = /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}$/;
+const validId = value => typeof value === "string" &&
+  /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}(~[a-f0-9]{32})?$/.test(value);
 const empty = { version: 0, blocks: [] };
 const imagePattern = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const maxImageLength = 320 * 1024;
@@ -48,8 +50,16 @@ module.exports = async function handleNotes(req, res) {
     if (!code) return send(res, 400, { ok: false, error: "请检查同步码" });
     const key = keyOf(code) + ":notes";
     if (body.action === "list") {
+      const { questionId, includeEntries } = body;
+      if (questionId !== undefined && (typeof questionId !== "string" || !questionPattern.test(questionId))) {
+        return send(res, 400, { ok: false, error: "题目标识无效" });
+      }
       const ids = await redis(["HKEYS", key]);
-      return send(res, 200, { ok: true, ids: ids.filter(validId) });
+      return send(res, 200, { ok: true, ids: ids.filter(id => {
+        if (!validId(id)) return false;
+        if (questionId) return id === questionId || id.startsWith(questionId + "~");
+        return includeEntries === true || questionPattern.test(id);
+      }) });
     }
     const { id, version, op } = body;
     if (!validId(id)) return send(res, 400, { ok: false, error: "题目标识无效" });

@@ -51,6 +51,7 @@
         <footer class="question-note-footer">
           <p class="question-note-status" role="status"></p>
           <button type="button" class="question-note-add" hidden>添加图片</button>
+          <button type="button" class="question-note-delete" hidden>删除笔记</button>
           <input type="file" accept="image/*" multiple hidden>
         </footer>
       </section>`;
@@ -74,9 +75,11 @@
     const caption = panel.querySelector(".question-note-caption");
     const status = panel.querySelector(".question-note-status");
     const add = panel.querySelector(".question-note-add");
+    const removeNote = panel.querySelector(".question-note-delete");
     const file = panel.querySelector('input[type="file"]');
     const picture = zoom.querySelector("img");
     let current, opened, ctx, record, selected, toastTimer, closeTimer, touchY;
+    let activeId, rows = [], listScroll = 0, reloadVersion = 0;
     let caret, editBase, editing = false, busy = false, heldPointer, frame = 0;
 
     function notify(message) {
@@ -141,12 +144,78 @@
       blocks.forEach(block => body.append(makeBlock(block, editable)));
     }
 
+    function showList(focusId) {
+      activeId = null;
+      record = null;
+      editing = false;
+      panel.classList.add("note-list-view");
+      close.textContent = "×";
+      close.setAttribute("aria-label", "关闭本题笔记");
+      action.textContent = "新建";
+      action.disabled = !ctx || busy;
+      add.hidden = removeNote.hidden = true;
+      status.textContent = ctx && rows.some(row => row.pending) && ctx.code ? "有笔记等待同步" : "";
+      body.replaceChildren();
+      const list = document.createElement("ul");
+      list.className = "question-note-list";
+      let focusTarget;
+      for (const note of rows) {
+        const item = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        const copy = document.createElement("span");
+        const heading = document.createElement("strong");
+        const summary = document.createElement("small");
+        const images = note.blocks.filter(block => block.type === "image");
+        const lines = note.blocks.filter(block => block.type !== "image")
+          .flatMap(block => block.value.split(/\r?\n/)).map(line => line.trim()).filter(Boolean);
+        heading.textContent = lines.shift() || (images.length ? "图片笔记" : "待处理的笔记");
+        const date = note.updatedAt ? new Date(note.updatedAt).toLocaleDateString("zh-CN") : "";
+        summary.textContent = [date, note.conflict ? "有同步冲突" : lines[0] ||
+          (images.length ? images.length + " 张图片" : "")].filter(Boolean).join(" · ");
+        copy.append(heading, summary);
+        button.append(copy);
+        if (images.length) {
+          const thumb = new Image();
+          thumb.src = images[0].value;
+          thumb.alt = "";
+          thumb.loading = "lazy";
+          button.append(thumb);
+        }
+        button.dataset.noteId = note.id;
+        button.onclick = () => {
+          listScroll = body.scrollTop;
+          activeId = note.id;
+          record = note;
+          showRead();
+          body.scrollTop = 0;
+          close.focus({ preventScroll: true });
+        };
+        if (note.id === focusId) focusTarget = button;
+        item.append(button);
+        list.append(item);
+      }
+      if (rows.length) body.append(list);
+      else if (ctx) {
+        const empty = document.createElement("p");
+        empty.className = "question-note-empty";
+        empty.textContent = "这道题还没有笔记。";
+        body.append(empty);
+      }
+      body.scrollTop = listScroll;
+      if (focusId) (focusTarget || action).focus({ preventScroll: true });
+    }
+
     function showRead(note = record) {
       editing = false;
+      panel.classList.remove("note-list-view");
+      close.textContent = "‹";
+      close.setAttribute("aria-label", "返回笔记列表");
       body.replaceChildren();
       action.disabled = !ctx || busy;
       action.textContent = note?.blocks.length ? "编辑" : "写笔记";
       add.hidden = true;
+      removeNote.hidden = !note?.blocks.length || Boolean(note.conflict);
       if (note?.blocks.length) appendBlocks(note.blocks, false);
       else {
         const empty = document.createElement("p");
@@ -175,11 +244,16 @@
         button.type = "button";
         button.textContent = name;
         button.onclick = async () => {
-          const id = opened?.id;
+          const owner = opened;
+          const id = activeId;
           button.disabled = true;
           try {
             const updated = await store.resolveConflict(ctx, id, mine);
-            if (opened?.id === id) { record = updated; showRead(); }
+            if (opened === owner && activeId === id) {
+              record = updated;
+              if (updated?.blocks.length) showRead();
+              else { rows = await store.list(ctx, owner.id); if (opened === owner) showList(id); }
+            }
           } catch { status.textContent = "选择未保存，请稍后再试。"; }
           finally { button.disabled = false; }
         };
@@ -195,10 +269,14 @@
     function showEdit() {
       if (!ctx || busy) return;
       editing = true;
+      panel.classList.remove("note-list-view");
+      close.textContent = "‹";
+      close.setAttribute("aria-label", "返回笔记列表");
       editBase = record?.op || "";
       caret = null;
       action.textContent = "保存";
       add.hidden = false;
+      removeNote.hidden = true;
       body.replaceChildren();
       appendBlocks(record?.blocks || [], true);
       if (!body.querySelector("textarea") || body.lastElementChild.dataset.type === "image") {
@@ -220,7 +298,7 @@
     async function insertImages(files) {
       if (!editing || busy || !files.length) return;
       if (body.querySelectorAll(".question-note-block.image").length + files.length > store.limits.images) {
-        status.textContent = "一道题最多放 8 张图片。";
+        status.textContent = "一条笔记最多放 8 张图片。";
         return;
       }
       const owner = opened;
@@ -254,20 +332,48 @@
       file.value = "";
       insertImages(files);
     };
-    action.onclick = async () => {
-      if (!editing) { showEdit(); return; }
+    async function saveBlocks(blocks, expectedOp) {
       const owner = opened;
-      const blocks = gather();
+      const id = activeId;
       busy = action.disabled = add.disabled = true;
       try {
-        const next = await store.save(ctx, owner.id, () => blocks, editBase);
+        const next = await store.save(ctx, id, () => blocks, expectedOp);
         if (opened === owner) {
+          busy = action.disabled = false;
           record = next;
-          showRead();
-          if (!status.textContent) status.textContent = "本题笔记已保存";
+          if (blocks.length || next.conflict) {
+            rows = [next, ...rows.filter(row => row.id !== id)];
+            showRead();
+            action.focus({ preventScroll: true });
+            if (!status.textContent) status.textContent = "本题笔记已保存";
+          } else {
+            rows = rows.filter(row => row.id !== id);
+            showList(id);
+            status.textContent = "笔记已删除";
+          }
         }
       } catch (error) { status.textContent = error.message || "保存失败，编辑内容仍在。"; }
       finally { busy = action.disabled = add.disabled = false; }
+    }
+
+    function entryId(questionId) { return questionId + "~" + crypto.randomUUID().replaceAll("-", ""); }
+
+    action.onclick = () => {
+      if (!editing) {
+        if (!activeId) {
+          listScroll = body.scrollTop;
+          activeId = entryId(opened.id);
+          record = null;
+        }
+        showEdit();
+        return;
+      }
+      const blocks = gather();
+      if (!blocks.length) { status.textContent = "请先写点内容或添加图片。"; return; }
+      saveBlocks(blocks, editBase);
+    };
+    removeNote.onclick = () => {
+      if (!busy && record && window.confirm("删除这条笔记？")) saveBlocks([], record.op);
     };
 
     function keyboardFit() {
@@ -313,16 +419,24 @@
         }
       }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160);
     }
-    close.onclick = () => hide();
-    panel.addEventListener("cancel", event => { event.preventDefault(); hide(); });
+    function back() {
+      if (!activeId) { hide(); return; }
+      if (busy || (editing && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
+          !window.confirm("放弃这次没有保存的修改？"))) return;
+      const focusId = activeId;
+      showList(focusId);
+      reloadOpen(opened, false).catch(() => {});
+    }
+    close.onclick = back;
+    panel.addEventListener("cancel", event => { event.preventDefault(); back(); });
     panel.addEventListener("click", event => { if (event.target === panel) hide(); });
 
     async function updateMarker(target = current) {
       if (!target || !store.hasCachedNotes()) return;
       const c = await store.context();
-      const note = await store.read(c, target.id);
+      const notes = await store.list(c, target.id);
       if (target === current) {
-        const exists = Boolean(note?.blocks.length);
+        const exists = notes.length > 0;
         trigger.classList.toggle("has-note", exists);
         trigger.setAttribute("aria-label", exists ? "本题笔记，已有内容" : "本题笔记");
       }
@@ -330,14 +444,29 @@
 
     async function reloadOpen(target = opened, remote = true) {
       if (!target) return;
+      const version = ++reloadVersion;
       const owner = await store.context();
-      const saved = await store.read(owner, target.id);
-      if (target !== opened) return;
-      if (!editing) { ctx = owner; record = saved; showRead(); }
-      if (!remote || !owner.code) return;
+      async function refresh() {
+        const saved = await store.list(owner, target.id);
+        if (target !== opened || version !== reloadVersion) return;
+        rows = saved.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+        if (editing || busy) return;
+        ctx = owner;
+        if (activeId) {
+          const next = rows.find(note => note.id === activeId);
+          if (!next) { showList(activeId); return; }
+          if (record?.op !== next.op || record?.pending !== next.pending ||
+              record?.conflict?.op !== next.conflict?.op) { record = next; showRead(); }
+        } else {
+          listScroll = body.scrollTop;
+          showList(document.activeElement?.dataset.noteId);
+        }
+      }
+      await refresh();
+      if (!remote || !owner.code || target !== opened) return;
       try {
-        const latest = await store.sync(owner, target.id);
-        if (target === opened && !editing) { record = latest; showRead(); }
+        await store.syncQuestion(owner, target.id);
+        await refresh();
       } catch {
         if (target === opened && !editing) status.textContent = "暂未连上云端，正在显示本机笔记。";
       }
@@ -348,9 +477,11 @@
       beforeOpen();
       clearTimeout(closeTimer);
       opened = current;
-      caret = record = ctx = null;
+      caret = record = ctx = activeId = null;
+      rows = [];
+      listScroll = 0;
       caption.textContent = current.caption;
-      showRead();
+      showList();
       status.textContent = "正在读取…";
       if (!panel.open) {
         document.documentElement.style.setProperty("--note-scrollbar", innerWidth - document.documentElement.clientWidth + "px");
@@ -438,16 +569,16 @@
       if (choice.text.length > store.limits.characters) { notify("选中的文字太长，请分段添加。"); return; }
       try {
         const c = await store.context();
-        if (!(await store.read(c, choice.target.id)) && c.code) await store.sync(c, choice.target.id).catch(() => {});
-        await store.save(c, choice.target.id, blocks => [...blocks, { type: "quote", value: choice.text }]);
-        notify("已添加到本题笔记");
+        await store.save(c, entryId(choice.target.id), () => [{ type: "quote", value: choice.text }]);
+        notify("已存为一条本题笔记");
       } catch (error) { notify(error.message || "没有添加成功，请再试一次。"); }
     }
     capture.onclick = saveSelection;
 
     window.addEventListener("tiku-note-changed", event => {
-      if (event.detail.id === current?.id) updateMarker().catch(() => {});
-      if (event.detail.id === opened?.id && !editing) reloadOpen(opened, false).catch(() => {});
+      const questionId = event.detail.id.split("~")[0];
+      if (questionId === current?.id) updateMarker().catch(() => {});
+      if (questionId === opened?.id && !editing && !busy) reloadOpen(opened, false).catch(() => {});
     });
     window.addEventListener("tiku-note-scope", () => {
       hide(true);

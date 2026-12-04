@@ -101,8 +101,19 @@ async function openNote(browser, touch) {
 }
 
 async function closeNote(browser, touch) {
+  if (await browser.ev("!document.querySelector('#questionNote').classList.contains('note-list-view')")) {
+    await click(browser, close, touch);
+  }
   await click(browser, close, touch);
   await until(browser, "!document.querySelector('#questionNote').open", "note closed");
+}
+
+async function openEntry(browser, title, touch) {
+  const selector = sheet + " .question-note-list button";
+  const index = await browser.ev(`Array.from(document.querySelectorAll('${selector}')).findIndex(row =>
+    row.querySelector('strong').textContent.startsWith(${JSON.stringify(title)}))`);
+  assert.ok(index >= 0, "entry exists in the current question: " + title);
+  await click(browser, sheet + " .question-note-list li:nth-child(" + (index + 1) + ") button", touch);
 }
 
 function savedCloud() {
@@ -144,6 +155,18 @@ async function main() {
     await until(desktop, "document.querySelector('.question-note-picture').open", "image opens");
     await click(desktop, ".question-note-picture button");
     await closeNote(desktop, false);
+    await openNote(desktop, false);
+    const legacyId = await desktop.ev(`document.querySelector('${sheet} [data-note-id]').dataset.noteId.split('~')[0]`);
+    await desktop.ev(`(async () => TikuNotes.save(await TikuNotes.context(), ${JSON.stringify(legacyId)},
+      () => [{type:'text',value:'旧版图文笔记'}]))()`);
+    await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===2 &&
+      !${body}.querySelector('.question-note-block')`, "legacy note appears as its own list row");
+    await openEntry(desktop, "旧版图文笔记", false);
+    await until(desktop, `${body}.querySelector('.question-note-block').textContent==='旧版图文笔记'`, "legacy detail remains readable");
+    await click(desktop, sheet + " .question-note-delete");
+    await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===1 &&
+      ${body}.querySelector('strong').textContent.startsWith('第一段')`, "delete only removes the selected entry");
+    await closeNote(desktop, false);
 
     await click(desktop, "#tutorToggle");
     await desktop.ev(`(() => {
@@ -158,10 +181,13 @@ async function main() {
     })()`);
     await until(desktop, "!document.querySelector('.question-note-capture').hidden", "selection offers capture");
     await click(desktop, ".question-note-capture");
-    await until(desktop, "document.querySelector('.question-note-toast').textContent==='已添加到本题笔记'", "capture writes");
+    await until(desktop, "document.querySelector('.question-note-toast').textContent==='已存为一条本题笔记'", "capture writes");
     assert.ok(await desktop.ev("document.querySelector('#tutorToggle').getAttribute('aria-expanded')==='true'"), "capture leaves AI open");
     await openNote(desktop, false);
-    await until(desktop, `${body}.querySelector('blockquote')?.textContent==='只摘这句，再包含 SEEK_SET。'`, "exact selected text appended");
+    await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===2 &&
+      !${body}.querySelector('blockquote')`, "manual note and AI quote have separate rows");
+    await openEntry(desktop, "只摘这句", false);
+    await until(desktop, `${body}.querySelector('blockquote')?.textContent==='只摘这句，再包含 SEEK_SET。'`, "exact selected text saved");
     await closeNote(desktop, false);
     const firstQuestion = await desktop.ev("document.querySelector('#qText').textContent");
     await click(desktop, "#nextBtn");
@@ -180,14 +206,16 @@ async function main() {
       throw new Error(label + " timed out");
     };
     await desktop.ev(`TikuSync.client.enable('${code}')`);
-    const published = await cloud(row => row.blocks.length === 4, "local note moves into first paired group");
+    const published = await cloud(row => row.blocks.length === 3, "local note moves into first paired group");
     const phone = await open(390, 844, 1);
     browsers.push(phone);
     await practice(phone, base);
     await phone.ev(`TikuSync.client.enable('${code}')`);
     await until(phone, "TikuSync.client.status.state==='ok'", "phone pairs");
     await openNote(phone, true);
-    await until(phone, `${body}.querySelector('img')?.complete && ${body}.querySelector('blockquote')?.textContent.includes('SEEK_SET')`, "phone downloads text, screenshot, and quote");
+    await until(phone, `${body}.querySelectorAll('.question-note-list button').length===2 &&
+      ${body}.querySelector('img')?.complete`, "phone discovers both entries and the thumbnail");
+    await openEntry(phone, "第一段", true);
     await click(phone, action, true);
     await phone.ev(`document.querySelector('${sheet} textarea').value='手机离线修改'`);
     await phone.send("Network.enable");
@@ -196,6 +224,7 @@ async function main() {
     await click(phone, action, true);
     await until(phone, `${body}.textContent.includes('手机离线修改')`, "offline edit saves locally");
     await openNote(desktop, false);
+    await openEntry(desktop, "第一段", false);
     await click(desktop, action);
     await desktop.ev(`document.querySelector('${sheet} textarea').value='电脑修改'`);
     await click(desktop, action);
@@ -217,7 +246,8 @@ async function main() {
     const data = JSON.parse(backup);
     assert.ok(data.notes.some(note => note.id === published.id && note.blocks[0].value === "手机离线修改" &&
       note.blocks[1].value.startsWith("data:image/png;base64,")), "homepage backup includes current synced image and text");
-    checks++;
+    assert.ok(data.notes.some(note => note.blocks[0]?.value === "只摘这句，再包含 SEEK_SET。"));
+    checks += 2;
 
     await closeNote(phone, true);
     await phone.ev(`TikuSync.client.enable('${otherCode}')`);
@@ -232,6 +262,8 @@ async function main() {
     await phone.ev("window.testImport");
     await practice(phone, base);
     await openNote(phone, true);
+    await until(phone, `${body}.querySelectorAll('.question-note-list button').length===2`, "backup restores both entries");
+    await openEntry(phone, "手机离线修改", true);
     await until(phone, `${body}.querySelector('img')?.complete && ${body}.textContent.includes('手机离线修改')`, "restored image and text reopen");
 
     for (const width of [320, 430]) {
