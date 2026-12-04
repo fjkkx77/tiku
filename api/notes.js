@@ -73,7 +73,8 @@ module.exports = async function handleNotes(req, res) {
     }
     const blocks = cleanBlocks(body.blocks);
     if (!blocks) return send(res, 400, { ok: false, error: "笔记内容超过限制或格式不支持" });
-    const value = JSON.stringify({ version: version + 1, op, updatedAt: Date.now(), blocks });
+    const value = JSON.stringify({ version: version + 1, op, updatedAt: Date.now(), blocks,
+      pinned: Boolean(blocks.length && body.pinned === true) });
     const [saved, current] = await redis(["EVAL", SAVE_NOTE, "1", key, id, String(version), op, value]);
     const note = current ? JSON.parse(current) : empty;
     return send(res, Number(saved) === 1 ? 200 : 409, { ok: Number(saved) === 1, note });

@@ -66,7 +66,14 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   padding: .9rem clamp(.9rem, 4vw, 1.35rem);
   overflow-y: auto;
   overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #8c9ab0 transparent;
+  scrollbar-gutter: stable;
 }
+.question-note:not(.note-list-view) .question-note-body {
+  max-height: min(55dvh, calc(100dvh - var(--note-keyboard) - 9rem));
+}
+.question-note-editable-text { cursor: text; }
 .question-note-block { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .question-note-block + .question-note-block { margin-top: .8rem; }
 .question-note-block.quote { margin-inline: 0; padding: .55rem .75rem; border-left: 3px solid #b6cdfa; border-radius: .2rem .5rem .5rem .2rem; background: #f4f7fd; }
@@ -120,7 +127,22 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   border-top: 1px solid var(--border);
 }
 .question-note-status { margin: 0; color: var(--muted); font-size: .82rem; }
-.question-note-footer:has(.question-note-status:empty):has(.question-note-add[hidden]):has(.question-note-delete[hidden]) { display: none; }
+.question-note-footer:has(.question-note-status:empty):has(.question-note-add[hidden]):has(.question-note-delete[hidden]):has(.question-note-create[hidden]) { display: none; }
+.question-note .question-note-create {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-inline-start: auto;
+  border-radius: 50%;
+  background: var(--primary-dark);
+  color: white;
+}
+.note-list-view .question-note-footer {
+  flex-shrink: 0;
+  border-top: 0;
+  padding: .4rem .9rem max(.8rem, env(safe-area-inset-bottom));
+}
 .question-note [hidden], .question-note-capture[hidden] { display: none; }
 .question-note-add, .question-note-delete { flex: none; margin-inline-start: auto; }
 .question-note .question-note-delete { color: #a32732; background: transparent; }
@@ -135,7 +157,10 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   background: var(--card);
 }
 .question-note-list li + li { border-top: 1px solid var(--border); }
-.question-note-list li > button {
+.question-note-list li { position: relative; overflow: hidden; border-radius: .55rem; }
+.question-note-list li > .question-note-row {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: .75rem;
@@ -144,9 +169,31 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   padding: .65rem .35rem;
   text-align: start;
   color: inherit;
-  background: transparent;
+  background: var(--card);
+  transform: translateX(var(--note-swipe-x, 0));
+  transition: transform .16s ease;
+  touch-action: pan-y;
 }
-.question-note-list li > button:is(:hover, :focus-visible) { background: #eff6ff; }
+.question-note-list li > .question-note-row:is(:hover, :focus-visible) { background: #eff6ff; }
+.question-note-list li.note-actions-drag > .question-note-row { transition: none; }
+.question-note-row-actions {
+  display: flex;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  touch-action: pan-y;
+}
+.question-note-row-actions:has(.note-row-pin):not(:has(.note-row-delete)) {
+  inset-inline: 0 auto;
+}
+.note-actions-menu .question-note-row-actions {
+  z-index: 2;
+  inset-block: .3rem;
+  gap: .25rem;
+}
+.question-note .question-note-row-actions button { min-width: 4.2rem; font-weight: 600; }
+.question-note .note-row-pin { background: #255cc0; color: white; }
+.question-note .note-row-delete { background: #b9283c; color: white; }
 .question-note-list span { flex: 1; min-width: 0; }
 .question-note-list strong, .question-note-list small {
   display: block;
@@ -212,5 +259,5 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .question-note, .question-note::backdrop, .question-note-toast { transition: none; }
+  .question-note, .question-note::backdrop, .question-note-toast, .question-note-list li > .question-note-row { transition: none; }
 }

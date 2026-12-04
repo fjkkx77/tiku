@@ -173,16 +173,17 @@
     }
   }
 
-  async function save(ctx, id, edit, expectedOp) {
+  async function save(ctx, id, edit, expectedOp, pinned) {
     const row = await change(ctx, id, before => {
       const newer = expectedOp !== undefined && (before?.op || "") !== expectedOp;
-      if (newer && before?.pending) {
+      if (newer && (before?.pending || pinned !== undefined)) {
         throw new Error("同一浏览器的另一个页面刚保存了这条笔记，当前草稿仍在。");
       }
       const blocks = edit(before?.blocks || []);
       if (!validBlocks(blocks)) throw new Error("一条笔记最多放 8 张图片、1.6 万字。请删减一些内容后再保存。");
       return {
-        version: before?.version || 0, blocks, op: crypto.randomUUID(), updatedAt: Date.now(), pending: 1,
+        version: before?.version || 0, blocks, pinned: Boolean(blocks.length && (pinned ?? before?.pinned)),
+        op: crypto.randomUUID(), updatedAt: Date.now(), pending: 1,
         conflict: newer ? before : before?.conflict
       };
     });
@@ -219,7 +220,7 @@
       if (before?.conflict) return before;
       const write = before?.pending === 1;
       const result = write
-        ? await call(ctx, "write", { id, version: before.version, op: before.op, blocks: before.blocks })
+        ? await call(ctx, "write", { id, version: before.version, op: before.op, blocks: before.blocks, pinned: before.pinned === true })
         : await call(ctx, "read", { id });
       const remote = result.note;
       if (!remote || !validBlocks(remote.blocks)) throw new Error("云端笔记无法读取");
@@ -251,7 +252,8 @@
       if (!before?.conflict) return before;
       const remote = before.conflict;
       if (!useMine && !remote.imported) return { ...remote, pending: 0 };
-      return { ...before, blocks: useMine ? before.blocks : remote.blocks, version: remote.version,
+      return { ...before, blocks: useMine ? before.blocks : remote.blocks,
+        pinned: useMine ? before.pinned : remote.pinned, version: remote.version,
         op: crypto.randomUUID(), updatedAt: Date.now(), conflict: undefined };
     });
     announce(ctx, id);
@@ -289,8 +291,9 @@
     return {
       complete,
       notes: rows.filter(row => row.blocks.length || row.updatedAt).map(row => ({
-        id: row.id, updatedAt: row.updatedAt, blocks: row.blocks,
-        alternate: row.conflict?.blocks.length ? row.conflict.blocks : undefined
+        id: row.id, updatedAt: row.updatedAt, blocks: row.blocks, pinned: row.pinned === true || undefined,
+        alternate: row.conflict?.blocks.length ? row.conflict.blocks : undefined,
+        alternatePinned: row.conflict?.pinned === true || undefined
       }))
     };
   }
@@ -319,9 +322,10 @@
           const current = request.result;
           if ((current?.updatedAt || 0) >= note.updatedAt) return;
           // 有冲突副本的备份把该副本也留在本机，用户打开本题时可查看和选择。
-          const conflict = note.alternate ? { blocks: note.alternate, version: current?.version || 0, imported: true } : undefined;
+          const conflict = note.alternate ? { blocks: note.alternate, pinned: note.alternatePinned === true,
+            version: current?.version || 0, imported: true } : undefined;
           store.put({ scope: ctx.scope, id: note.id, version: current?.version || 0, updatedAt: note.updatedAt,
-            blocks: note.blocks, pending: 1, op: crypto.randomUUID(), conflict });
+            blocks: note.blocks, pinned: note.pinned === true, pending: 1, op: crypto.randomUUID(), conflict });
           done(++saved);
         };
       }

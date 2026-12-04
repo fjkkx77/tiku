@@ -51,6 +51,9 @@
         <footer class="question-note-footer">
           <p class="question-note-status" role="status"></p>
           <button type="button" class="question-note-add" hidden>添加图片</button>
+          <button type="button" class="question-note-create" aria-label="新建笔记" title="新建笔记" hidden>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M9 15l1-4 8-8 3 3-8 8z"/></svg>
+          </button>
           <button type="button" class="question-note-delete" hidden>删除笔记</button>
           <input type="file" accept="image/*" multiple hidden>
         </footer>
@@ -76,10 +79,12 @@
     const status = panel.querySelector(".question-note-status");
     const add = panel.querySelector(".question-note-add");
     const removeNote = panel.querySelector(".question-note-delete");
+    const createNote = panel.querySelector(".question-note-create");
     const file = panel.querySelector('input[type="file"]');
     const picture = zoom.querySelector("img");
     let current, opened, ctx, record, selected, toastTimer, closeTimer, touchY;
     let activeId, rows = [], listScroll = 0, reloadVersion = 0;
+    let openActions, swipe, suppressRowClick = 0;
     let caret, editBase, editing = false, busy = false, heldPointer, frame = 0;
 
     function notify(message) {
@@ -143,18 +148,90 @@
     }
 
     function appendBlocks(blocks, editable) {
-      blocks.forEach(block => body.append(makeBlock(block, editable)));
+      blocks.forEach((block, index) => {
+        const item = makeBlock(block, editable);
+        if (!editable && block.type !== "image") {
+          item.classList.add("question-note-editable-text");
+          item.onclick = event => {
+            if (!getSelection()?.isCollapsed) return;
+            const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+            const range = point ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
+            const node = point?.offsetNode || range?.startContainer;
+            const offset = item.contains(node) && node.nodeType === Node.TEXT_NODE
+              ? (point?.offset ?? range.startOffset) : block.value.length;
+            showEdit(index, offset, item.offsetTop);
+          };
+        }
+        body.append(item);
+      });
+    }
+
+    function closeActions() {
+      if (!openActions) return;
+      const { item, controls } = openActions;
+      item.classList.remove("show-note-actions", "note-actions-menu", "note-actions-drag");
+      item.style.removeProperty("--note-swipe-x");
+      controls.remove();
+      openActions = null;
+    }
+
+    async function changeEntry(note, deletion) {
+      if (!opened || busy || note.conflict) return;
+      if (deletion && !window.confirm("删除这条笔记？")) return;
+      const owner = opened;
+      listScroll = body.scrollTop;
+      closeActions();
+      busy = createNote.disabled = true;
+      let message = "";
+      try {
+        await store.save(ctx, note.id, blocks => deletion ? [] : blocks, note.op, deletion ? undefined : !note.pinned);
+        if (opened === owner) rows = sortNotes(await store.list(ctx, owner.id));
+      } catch (error) { message = error.message || "操作未保存，请重试。"; }
+      finally {
+        busy = createNote.disabled = false;
+        if (opened === owner && !activeId) {
+          showList(note.id);
+          if (message) status.textContent = message;
+        }
+      }
+    }
+
+    function rowActions(item, note, side) {
+      closeActions();
+      const controls = document.createElement("div");
+      controls.className = "question-note-row-actions";
+      for (const deletion of side === "menu" ? [false, true] : [side === "left"]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = deletion ? "note-row-delete" : "note-row-pin";
+        button.textContent = deletion ? "删除" : note.pinned ? "取消置顶" : "置顶";
+        button.disabled = Boolean(note.conflict);
+        button.onclick = () => changeEntry(note, deletion);
+        controls.append(button);
+      }
+      item.append(controls);
+      openActions = { item, controls, side };
+      item.classList.add(side === "menu" ? "note-actions-menu" : "show-note-actions");
+      return controls;
+    }
+
+    function sortNotes(notes) {
+      return notes.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+        b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
     }
 
     function showList(focusId) {
+      closeActions();
+      swipe = null;
       activeId = null;
       record = null;
       editing = false;
       panel.classList.add("note-list-view");
       close.textContent = "×";
       close.setAttribute("aria-label", "关闭本题笔记");
-      action.textContent = "新建";
-      action.disabled = !ctx || busy;
+      action.hidden = true;
+      action.disabled = createNote.disabled = !ctx || busy;
+      createNote.hidden = false;
       add.hidden = removeNote.hidden = true;
       status.textContent = ctx && rows.some(row => row.pending) && ctx.code ? "有笔记等待同步" : "";
       body.replaceChildren();
@@ -165,6 +242,7 @@
         const item = document.createElement("li");
         const button = document.createElement("button");
         button.type = "button";
+        button.className = "question-note-row";
         const copy = document.createElement("span");
         const heading = document.createElement("strong");
         const summary = document.createElement("small");
@@ -173,7 +251,7 @@
           .flatMap(block => block.value.split(/\r?\n/)).map(line => line.trim()).filter(Boolean);
         heading.textContent = lines.shift() || (images.length ? "图片笔记" : "待处理的笔记");
         const date = note.updatedAt ? new Date(note.updatedAt).toLocaleDateString("zh-CN") : "";
-        summary.textContent = [date, note.conflict ? "有同步冲突" : lines[0] ||
+        summary.textContent = [note.pinned ? "已置顶" : "", date, note.conflict ? "有同步冲突" : lines[0] ||
           (images.length ? images.length + " 张图片" : "")].filter(Boolean).join(" · ");
         copy.append(heading, summary);
         button.append(copy);
@@ -186,6 +264,8 @@
         }
         button.dataset.noteId = note.id;
         button.onclick = () => {
+          if (Date.now() < suppressRowClick || busy) return;
+          if (openActions) { closeActions(); return; }
           listScroll = body.scrollTop;
           activeId = note.id;
           record = note;
@@ -193,6 +273,17 @@
           body.scrollTop = 0;
           close.focus({ preventScroll: true });
         };
+        button.oncontextmenu = event => {
+          event.preventDefault();
+          if (!busy) rowActions(item, note, "menu").querySelector("button:not(:disabled)")?.focus();
+        };
+        button.onkeydown = event => {
+          if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+            event.preventDefault();
+            if (!busy) rowActions(item, note, "menu").querySelector("button:not(:disabled)")?.focus();
+          }
+        };
+        item.note = note;
         if (note.id === focusId) focusTarget = button;
         item.append(button);
         list.append(item);
@@ -205,7 +296,7 @@
         body.append(empty);
       }
       body.scrollTop = listScroll;
-      if (focusId) (focusTarget || action).focus({ preventScroll: true });
+      if (focusId) (focusTarget || createNote).focus({ preventScroll: true });
     }
 
     function showRead(note = record) {
@@ -214,6 +305,8 @@
       close.textContent = "‹";
       close.setAttribute("aria-label", "返回笔记列表");
       body.replaceChildren();
+      createNote.hidden = true;
+      action.hidden = false;
       action.disabled = !ctx || busy;
       action.textContent = note?.blocks.length ? "编辑" : "写笔记";
       add.hidden = true;
@@ -268,7 +361,7 @@
       caret = { input, start: input.selectionStart, end: input.selectionEnd, value: input.value };
     }
 
-    function showEdit() {
+    function showEdit(targetIndex, offset, previousTop) {
       if (!ctx || busy) return;
       editing = true;
       panel.classList.remove("note-list-view");
@@ -277,8 +370,11 @@
       editBase = record?.op || "";
       caret = null;
       action.textContent = "保存";
+      action.hidden = false;
+      createNote.hidden = true;
       add.hidden = false;
       removeNote.hidden = true;
+      const scroll = body.scrollTop;
       body.replaceChildren();
       const blank = { type: "text", value: "" };
       const blocks = record?.blocks || [];
@@ -290,11 +386,14 @@
         editableBlocks.push(block);
       }
       if (!editableBlocks.length || editableBlocks.at(-1).type === "image") editableBlocks.push(blank);
+      const target = blocks[targetIndex];
       appendBlocks(editableBlocks, true);
       status.textContent = "";
-      const input = body.querySelector("textarea");
-      body.scrollTop = 0;
+      const matched = target && body.children[editableBlocks.indexOf(target)]?.querySelector("textarea");
+      const input = matched || body.querySelector("textarea");
+      body.scrollTop = matched ? scroll + matched.parentElement.offsetTop - previousTop : 0;
       input.focus({ preventScroll: true });
+      if (matched) { input.setSelectionRange(offset, offset); remember(input); }
     }
 
     function gather() {
@@ -385,6 +484,7 @@
       if (!blocks.length) { status.textContent = "请先写点内容或添加图片。"; return; }
       saveBlocks(blocks, editBase);
     };
+    createNote.onclick = () => action.click();
     removeNote.onclick = () => {
       if (!busy && record && window.confirm("删除这条笔记？")) saveBlocks([], record.op);
     };
@@ -399,8 +499,49 @@
     window.visualViewport?.addEventListener("resize", keyboardFit);
     window.visualViewport?.addEventListener("scroll", keyboardFit);
     panel.addEventListener("focusout", () => requestAnimationFrame(keyboardFit));
+    body.addEventListener("touchstart", event => {
+      swipe = null;
+      if (busy || activeId || event.touches.length !== 1) return;
+      const item = event.target.closest(".question-note-list li");
+      if (!item) { closeActions(); return; }
+      const { clientX: x, clientY: y } = event.touches[0];
+      if (openActions?.item !== item || openActions?.side === "menu") closeActions();
+      if (!openActions && (x < 24 || x > document.documentElement.clientWidth - 24)) return;
+      swipe = { item, x, y, from: openActions?.side };
+    }, { passive: true });
+    body.addEventListener("touchmove", event => {
+      if (!swipe) return;
+      if (event.touches.length !== 1) { swipe = null; closeActions(); return; }
+      const { item, x, y, from } = swipe;
+      const dx = event.touches[0].clientX - x;
+      const dy = event.touches[0].clientY - y;
+      if (!swipe.side) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+        if (Math.abs(dx) <= Math.abs(dy)) { swipe = null; closeActions(); return; }
+        swipe.side = from || (dx < 0 ? "left" : "right");
+        rowActions(item, item.note, swipe.side);
+        item.classList.add("note-actions-drag");
+      }
+      if (event.cancelable) event.preventDefault();
+      const width = openActions.controls.offsetWidth;
+      const sign = swipe.side === "left" ? -1 : 1;
+      swipe.pos = Math.max(0, Math.min(width, (from ? width : 0) + dx * sign));
+      item.style.setProperty("--note-swipe-x", swipe.pos * sign + "px");
+    }, { passive: false });
+    body.addEventListener("touchend", () => {
+      if (!swipe?.side) { swipe = null; return; }
+      const { item, side, pos } = swipe;
+      swipe = null;
+      suppressRowClick = Date.now() + 360;
+      item.classList.remove("note-actions-drag");
+      const width = openActions.controls.offsetWidth;
+      if (pos < width * .35) closeActions();
+      else item.style.setProperty("--note-swipe-x", (side === "left" ? -width : width) + "px");
+    }, { passive: true });
+    body.addEventListener("touchcancel", () => { swipe = null; closeActions(); }, { passive: true });
     panel.addEventListener("touchstart", event => { touchY = event.touches[0]?.clientY; }, { passive: true });
     panel.addEventListener("touchmove", event => {
+      if (event.defaultPrevented) return;
       const point = event.touches[0];
       if (!point || event.touches.length !== 1 || touchY === undefined) return;
       const distance = point.clientY - touchY;
@@ -420,6 +561,7 @@
       if (editing && !force && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
           !window.confirm("放弃这次没有保存的修改？")) return;
       if (zoom.open) zoom.close();
+      closeActions();
       editing = false;
       opened = null;
       panel.classList.remove("visible");
@@ -433,6 +575,7 @@
       }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160);
     }
     function back() {
+      if (openActions) { closeActions(); return; }
       if (!activeId) { hide(); return; }
       if (busy || (editing && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
           !window.confirm("放弃这次没有保存的修改？"))) return;
@@ -462,7 +605,11 @@
       async function refresh() {
         const saved = await store.list(owner, target.id);
         if (target !== opened || version !== reloadVersion) return;
-        rows = saved.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+        const nextRows = sortNotes(saved);
+        const sameRows = nextRows.length === rows.length && nextRows.every((note, index) =>
+          note.id === rows[index].id && note.op === rows[index].op && note.pending === rows[index].pending &&
+          note.conflict?.op === rows[index].conflict?.op);
+        rows = nextRows;
         if (editing || busy) return;
         ctx = owner;
         if (activeId) {
@@ -471,6 +618,7 @@
           if (record?.op !== next.op || record?.pending !== next.pending ||
               record?.conflict?.op !== next.conflict?.op) { record = next; showRead(); }
         } else {
+          if ((openActions || swipe) && sameRows) return;
           listScroll = body.scrollTop;
           showList(document.activeElement?.dataset.noteId);
         }

@@ -1534,6 +1534,7 @@ function mountTutor(q){
   status.textContent = askInput.value = "";
   webInput.checked = false;
   let follow = true;
+  const explainPrompt = "请结合我的作答讲解本题。";
   function stick(){ if(follow) log.scrollTop = log.scrollHeight; }
   log.onscroll = () => { follow = log.scrollHeight - log.clientHeight - log.scrollTop < 36; };
   function updateThread(){
@@ -1560,14 +1561,30 @@ function mountTutor(q){
     if(tutorRendererReady && window.TikuTutorRender) window.TikuTutorRender.answer(body,text,final);
     else { body.textContent = text; body.classList.add("tutor-plain"); }
   }
+  function prependReference(item) {
+    const answer = ansText(q);
+    if(!answer) return;
+    const card = document.createElement("div");
+    card.className = "tutor-reference";
+    const label = document.createElement("strong");
+    label.textContent = "题库参考答案";
+    const text = document.createElement(q.codeWriting ? "pre" : "div");
+    text.textContent = answer;
+    card.append(label, text);
+    item.el.prepend(card);
+  }
   function showReply(turn, {el, body}){
     paint(body, turn.content, true);
     if(turn.web && window.TikuTutorRender) el.append(window.TikuTutorRender.sources(turn,body));
   }
   const restored = [];
-  for(const message of history){
+  for(const [index,message] of history.entries()){
     const item = row(message.role, message.content);
-    if(message.role === "assistant") restored.push([message,item]);
+    if(message.role === "assistant"){
+      const prompt = history[index-1];
+      if(prompt?.mode === "explain" || (prompt?.mode === undefined && prompt?.content === explainPrompt)) prependReference(item);
+      restored.push([message,item]);
+    }
   }
   if(restored.length) loadTutorRenderer().then(() => {
     if(tutorState !== state) return;
@@ -1638,13 +1655,16 @@ function mountTutor(q){
     clearAutoAdvance();
     status.textContent = "正在连接…";
     const reply = {role:"assistant",content:"",web:turn.web};
-    const message = {role:"user",content:turn.prompt};
+    const message = {role:"user",content:turn.prompt,mode:turn.mode};
     let renderTimer, finalReasoning = "", finish;
     follow = true;
     turn.question = row("user",turn.prompt);
     turn.answer = row("assistant","");
+    const explaining = turn.mode === "explain";
+    if(explaining) prependReference(turn.answer);
     updateThread();
-    stick();
+    if(explaining) log.scrollTop += turn.answer.el.getBoundingClientRect().top - log.getBoundingClientRect().top - 8;
+    else stick();
     try {
       const result = await tutorRequest({
         scope:tutorScope(),context:turn.context,question:turn.prompt,mode:turn.mode,
@@ -1682,7 +1702,7 @@ function mountTutor(q){
             renderTimer = null;
             if(isCurrent()){
               paint(turn.answer.body, reply.content, false);
-              stick();
+              if(!explaining) stick();
             }
           },80);
         }
@@ -1718,12 +1738,12 @@ function mountTutor(q){
       status.textContent = controller.signal.aborted ? detail.textContent : "";
     } finally {
       clearTimeout(renderTimer);
-      if(isCurrent()){ state.request = null; busy(false); stick(); }
+      if(isCurrent()){ state.request = null; busy(false); if(!explaining) stick(); }
     }
   }
   $("tutorAskForm").onsubmit = event => { event.preventDefault(); send(askInput.value); };
   $("tutorHint").onclick = () => send("给我一个思路提示，先不要透露答案。", "hint");
-  $("tutorExplain").onclick = () => send("请结合我的作答讲解本题。", "explain");
+  $("tutorExplain").onclick = () => send(explainPrompt, "explain");
   $("tutorPitfalls").onclick = () => send("请帮我总结这道题的易错点和下次做题的检查方法。", "pitfalls");
   if(preferences[questionKey]===true) setTutorPanel(true);
 }

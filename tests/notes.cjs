@@ -83,6 +83,7 @@ async function click(browser, selector, touch = false) {
 
 const sheet = "#questionNote";
 const action = sheet + " .question-note-action";
+const create = sheet + " .question-note-create";
 const close = sheet + " .question-note-close";
 const body = "document.querySelector('#questionNote .question-note-body')";
 const rendered = `document.querySelector('#questionNote.visible') && !document.querySelector('${action}').disabled`;
@@ -131,7 +132,8 @@ async function main() {
     await desktop.send("Emulation.setTouchEmulationEnabled", { enabled: false });
     await practice(desktop, base);
     await openNote(desktop, false);
-    await click(desktop, action);
+    await until(desktop, `document.querySelector('${create}')?.hidden===false && document.querySelector('${action}').hidden`, "compose is in the footer");
+    await click(desktop, create);
     await until(desktop, "document.activeElement.tagName==='TEXTAREA'", "edit focuses immediately");
     const singleLine = await desktop.ev("document.activeElement.getBoundingClientRect().height");
     assert.ok(singleLine < 40, "a new note starts at one line");
@@ -167,12 +169,26 @@ async function main() {
     await openNote(desktop, false);
     const legacyId = await desktop.ev(`document.querySelector('${sheet} [data-note-id]').dataset.noteId.split('~')[0]`);
     await desktop.ev(`(async () => TikuNotes.save(await TikuNotes.context(), ${JSON.stringify(legacyId)},
-      () => [{type:'text',value:'旧版图文笔记'}]))()`);
+      () => [{type:'text',value:['旧版图文笔记', ...Array(65).fill('用于检查滚动的正文')].join(String.fromCharCode(10))}]))()`);
     await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===2 &&
       !${body}.querySelector('.question-note-block')`, "legacy note appears as its own list row");
     await openEntry(desktop, "旧版图文笔记", false);
-    await until(desktop, `${body}.querySelector('.question-note-block').textContent==='旧版图文笔记'`, "legacy detail remains readable");
-    await click(desktop, sheet + " .question-note-delete");
+    await until(desktop, `${body}.querySelector('.question-note-block').textContent.startsWith('旧版图文笔记')`, "legacy detail remains readable");
+    await sleep(200);
+    const scrollPoint = await desktop.ev(`(() => {
+      const rect = ${body}.getBoundingClientRect();
+      return {x:rect.left+35,y:rect.top+35,height:${body}.clientHeight,content:${body}.scrollHeight,
+        top:document.querySelector('.question-note-head').getBoundingClientRect().top};
+    })()`);
+    assert.ok(scrollPoint.content > scrollPoint.height, JSON.stringify(scrollPoint));
+    await desktop.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: scrollPoint.x, y: scrollPoint.y });
+    await desktop.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: scrollPoint.x, y: scrollPoint.y, deltaX: 0, deltaY: 520 });
+    await until(desktop, `${body}.scrollTop > 0 && Math.abs(document.querySelector('.question-note-head').getBoundingClientRect().top-${scrollPoint.top})<1`,
+      "body scrolls while the note toolbar stays fixed");
+    await click(desktop, close);
+    await desktop.ev(`[...${body}.querySelectorAll('.question-note-row')].find(button => button.textContent.includes('旧版图文笔记'))
+      .dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}))`);
+    await click(desktop, ".note-row-delete");
     await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===1 &&
       ${body}.querySelector('strong').textContent.startsWith('第一段')`, "delete only removes the selected entry");
     await closeNote(desktop, false);
@@ -195,6 +211,17 @@ async function main() {
     await openNote(desktop, false);
     await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===2 &&
       !${body}.querySelector('blockquote')`, "manual note and AI quote have separate rows");
+    const originalRow = sheet + " .question-note-row[data-note-id*='~']";
+    const point = await desktop.ev(`(() => {
+      const row = [...document.querySelectorAll(${JSON.stringify(originalRow)})].find(el => el.textContent.includes('第一段'));
+      const bounds = row.getBoundingClientRect();
+      return {x:bounds.left + 45,y:bounds.top + 24};
+    })()`);
+    await desktop.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "right", clickCount: 1 });
+    await desktop.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "right", clickCount: 1 });
+    await until(desktop, "!!document.querySelector('.note-actions-menu .note-row-pin')", "right-click opens both actions");
+    await click(desktop, ".note-row-pin");
+    await until(desktop, `${body}.querySelector('.question-note-row').textContent.includes('已置顶')`, "pinned note moves above newer notes");
     await openEntry(desktop, "只摘这句", false);
     await until(desktop, `${body}.querySelector('blockquote')?.textContent==='只摘这句，再包含 SEEK_SET。'`, "exact selected text saved");
     await closeNote(desktop, false);
@@ -215,7 +242,7 @@ async function main() {
       throw new Error(label + " timed out");
     };
     await desktop.ev(`TikuSync.client.enable('${code}')`);
-    const published = await cloud(row => row.blocks.length === 3, "local note moves into first paired group");
+    const published = await cloud(row => row.blocks.length === 3 && row.pinned, "local pin and note move into first paired group");
     const phone = await open(390, 844, 1);
     browsers.push(phone);
     await practice(phone, base);
@@ -224,8 +251,21 @@ async function main() {
     await openNote(phone, true);
     await until(phone, `${body}.querySelectorAll('.question-note-list button').length===2 &&
       ${body}.querySelector('img')?.complete`, "phone discovers both entries and the thumbnail");
+    for (const [dx, button, label] of [[-90, ".note-row-delete", "删除"], [105, ".note-row-pin", "取消置顶"]]) {
+      const y = await phone.ev(`document.querySelector('${sheet} .question-note-row').getBoundingClientRect().top + 26`);
+      await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 180, y }] });
+      for (let step = 1; step <= 5; step++) {
+        await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 180 + dx * step/5, y }] });
+      }
+      await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await until(phone, `document.querySelector('${button}')?.textContent===${JSON.stringify(label)}`, "touch swipe reveals " + label);
+      await phone.ev("document.querySelector('.question-note-close').click()");
+    }
+    await sleep(380);
     await openEntry(phone, "第一段", true);
-    await click(phone, action, true);
+    await click(phone, sheet + " .question-note-editable-text.text:last-child", true);
+    await until(phone, "document.activeElement.tagName==='TEXTAREA' && document.activeElement.value.startsWith('第二段')",
+      "tapping the second paragraph edits there directly");
     await phone.ev(`document.querySelector('${sheet} textarea').value='手机离线修改'`);
     await phone.send("Network.enable");
     await phone.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
@@ -254,7 +294,7 @@ async function main() {
     })()`);
     const data = JSON.parse(backup);
     assert.ok(data.notes.some(note => note.id === published.id && note.blocks[0].value === "手机离线修改" &&
-      note.blocks[1].value.startsWith("data:image/png;base64,")), "homepage backup includes current synced image and text");
+      note.blocks[1].value.startsWith("data:image/png;base64,") && note.pinned), "homepage backup includes the pin, image and text");
     assert.ok(data.notes.some(note => note.blocks[0]?.value === "只摘这句，再包含 SEEK_SET。"));
     checks += 2;
 
@@ -280,7 +320,7 @@ async function main() {
       browsers.push(narrow);
       await practice(narrow, base);
       await openNote(narrow, true);
-      await click(narrow, action, true);
+      await click(narrow, create, true);
       await narrow.send("Input.insertText", { text: "手机上的笔记正文".repeat(15) });
       assert.ok(await narrow.ev(`(() => {
         const sheet = document.querySelector('#questionNote');

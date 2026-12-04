@@ -191,6 +191,7 @@ async function browserChecks(){
           await c.vshot(path.join(process.env.TUTOR_SHOTS,"tutor-composer-"+width+".png"));
         }
         await ev('document.querySelector("#tutorExplain").click()');
+        assert.ok(await ev('document.querySelector(".tutor-assistant").firstElementChild.matches(".tutor-reference")'));
         if(width!==390){
           await until('document.querySelector("#tutorUnlock").open');
           if(width===320){
@@ -209,6 +210,8 @@ async function browserChecks(){
         await until('document.querySelectorAll("#tutorLog a").length===2');
         assert.equal(observed.at(-1).mode,"explain");
         const context = JSON.parse(observed.at(-1).context);
+        assert.equal(await ev('document.querySelector(".tutor-reference div").textContent'),
+          context.题目.correct + ". " + context.题目.options[context.题目.correct]);
         assert.match(context.科目,/Linux网络编程/);
         assert.equal(context.题型,"单选题");
         assert.equal(context.作答状态,"未提交");

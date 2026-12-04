@@ -440,6 +440,9 @@ body.quizzing header p.quiz-scope:has(#quizScopeText:empty){display:none;}
 .tutor-answer{white-space:normal}
 .tutor-answer.tutor-plain{white-space:pre-wrap}
 .tutor-answer:empty{display:none}
+.tutor-reference{margin:0 0 .85rem;padding:.65rem .8rem;border:1px solid #cbdcfb;border-radius:.65rem;background:#eff5ff;white-space:pre-wrap}
+.tutor-reference strong{display:block;margin-bottom:.25rem;color:var(--primary-dark)}
+.tutor-reference pre{margin:0;white-space:pre;overflow-x:auto;font:inherit;font-family:Consolas,monospace}
 .tutor-answer > :first-child{margin-top:0}
 .tutor-answer > :last-child{margin-bottom:0}
 .tutor-answer p,.tutor-answer ol,.tutor-answer ul,.tutor-answer blockquote{margin:.6em 0}
