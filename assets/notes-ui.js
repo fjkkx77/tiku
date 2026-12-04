@@ -59,9 +59,12 @@
         </footer>
       </section>`;
     const zoom = document.createElement("dialog");
+    zoom.id = "zoom";
     zoom.className = "question-note-picture";
     zoom.setAttribute("aria-label", "查看笔记图片");
-    zoom.innerHTML = '<button type="button" aria-label="关闭图片" autofocus>×</button><img alt="笔记图片">';
+    zoom.innerHTML = '<div class="box"><img alt=""></div><div class="zbar"></div>';
+    zoom.querySelector(".zbar").innerHTML = window.SGZoomBar ||
+      '<button type="button" class="zclose" aria-label="关闭图片">×</button>';
     const capture = document.createElement("button");
     capture.type = "button";
     capture.className = "question-note-capture";
@@ -82,6 +85,8 @@
     const createNote = panel.querySelector(".question-note-create");
     const file = panel.querySelector('input[type="file"]');
     const picture = zoom.querySelector("img");
+    const zoomer = window.SGZoom?.mount(zoom);
+    let imageMenu;
     let current, opened, ctx, record, selected, toastTimer, closeTimer, touchY;
     let activeId, rows = [], listScroll = 0, reloadVersion = 0;
     let openActions, swipe, suppressRowClick = 0;
@@ -95,14 +100,40 @@
     }
 
     function preview(src, focusTarget) {
-      picture.src = src;
-      zoom.showModal();
-      zoom.addEventListener("close", () => { picture.removeAttribute("src"); focusTarget.focus({ preventScroll: true }); }, { once: true });
+      if (zoomer) zoomer.open(src, "笔记图片");
+      else {
+        picture.src = src;
+        picture.alt = "笔记图片";
+        zoom.showModal();
+      }
+      zoom.addEventListener("close", () => {
+        if (zoom.open) return;
+        picture.removeAttribute("src");
+        if (focusTarget.isConnected && panel.open &&
+            (document.activeElement === document.body || zoom.contains(document.activeElement))) {
+          focusTarget.focus({ preventScroll: true });
+        }
+      }, { once: true });
     }
-    zoom.querySelector("button").onclick = () => zoom.close();
-    zoom.addEventListener("click", event => { if (event.target === zoom) zoom.close(); });
+    zoom.querySelector(".zclose").onclick = () => zoom.close();
 
-    function makeBlock(block, editable) {
+    function closeImageMenu() {
+      if (imageMenu) imageMenu.remove();
+      imageMenu = null;
+    }
+
+    function removeImage(item) {
+      if (busy || !editing || !item?.isConnected) return;
+      closeImageMenu();
+      const focusField = item.nextElementSibling?.querySelector("textarea") ||
+        item.previousElementSibling?.querySelector("textarea");
+      item.remove();
+      caret = null;
+      status.textContent = "";
+      (focusField || add).focus({ preventScroll: true });
+    }
+
+    function makeBlock(block, editable, index) {
       const item = document.createElement(block.type === "quote" ? "blockquote" : "div");
       item.className = "question-note-block " + block.type;
       if (block.type === "image") {
@@ -114,14 +145,32 @@
         image.src = block.value;
         image.alt = "笔记图片";
         button.append(image);
-        button.onclick = () => preview(block.value, button);
+        button.onclick = () => {
+          if (imageMenu) { closeImageMenu(); return; }
+          preview(block.value, button);
+        };
         item.append(button);
+        if (editable || index !== undefined) {
+          button.oncontextmenu = event => {
+            event.preventDefault();
+            if (busy) return;
+            closeImageMenu();
+            const command = document.createElement("button");
+            command.type = "button";
+            command.className = "question-note-image-delete";
+            command.textContent = "删除图片";
+            command.onclick = () => removeImage(editable ? item : showEdit(index));
+            imageMenu = command;
+            item.append(command);
+            command.focus({ preventScroll: true });
+          };
+        }
         if (editable) {
           const remove = document.createElement("button");
           remove.type = "button";
           remove.className = "question-note-remove";
           remove.textContent = "移除图片";
-          remove.onclick = () => { item.remove(); caret = null; status.textContent = ""; };
+          remove.onclick = () => removeImage(item);
           item.append(remove);
         }
       } else if (editable) {
@@ -149,11 +198,12 @@
 
     function appendBlocks(blocks, editable) {
       blocks.forEach((block, index) => {
-        const item = makeBlock(block, editable);
+        const item = makeBlock(block, editable, index);
         if (!editable && block.type !== "image") {
           item.classList.add("question-note-editable-text");
           item.onclick = event => {
-            if (!getSelection()?.isCollapsed) return;
+            const selection = getSelection();
+            if (selection && !selection.isCollapsed && item.contains(selection.anchorNode)) return;
             const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
             const range = point ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
             const node = point?.offsetNode || range?.startContainer;
@@ -222,6 +272,7 @@
 
     function showList(focusId) {
       closeActions();
+      closeImageMenu();
       swipe = null;
       activeId = null;
       record = null;
@@ -301,6 +352,7 @@
 
     function showRead(note = record) {
       editing = false;
+      closeImageMenu();
       panel.classList.remove("note-list-view");
       close.textContent = "‹";
       close.setAttribute("aria-label", "返回笔记列表");
@@ -363,6 +415,8 @@
 
     function showEdit(targetIndex, offset, previousTop) {
       if (!ctx || busy) return;
+      closeActions();
+      closeImageMenu();
       editing = true;
       panel.classList.remove("note-list-view");
       close.textContent = "‹";
@@ -389,11 +443,13 @@
       const target = blocks[targetIndex];
       appendBlocks(editableBlocks, true);
       status.textContent = "";
-      const matched = target && body.children[editableBlocks.indexOf(target)]?.querySelector("textarea");
+      const targetItem = target && body.children[editableBlocks.indexOf(target)];
+      const matched = targetItem?.querySelector("textarea");
       const input = matched || body.querySelector("textarea");
       body.scrollTop = matched ? scroll + matched.parentElement.offsetTop - previousTop : 0;
       input.focus({ preventScroll: true });
       if (matched) { input.setSelectionRange(offset, offset); remember(input); }
+      return targetItem;
     }
 
     function gather() {
@@ -505,7 +561,12 @@
       const item = event.target.closest(".question-note-list li");
       if (!item) { closeActions(); return; }
       const { clientX: x, clientY: y } = event.touches[0];
-      if (openActions?.item !== item || openActions?.side === "menu") closeActions();
+      if (openActions && openActions.item !== item) {
+        closeActions();
+        suppressRowClick = Date.now() + 360;
+        return;
+      }
+      if (openActions?.side === "menu") closeActions();
       if (!openActions && (x < 24 || x > document.documentElement.clientWidth - 24)) return;
       swipe = { item, x, y, from: openActions?.side };
     }, { passive: true });
@@ -562,6 +623,7 @@
           !window.confirm("放弃这次没有保存的修改？")) return;
       if (zoom.open) zoom.close();
       closeActions();
+      closeImageMenu();
       editing = false;
       opened = null;
       panel.classList.remove("visible");
@@ -575,6 +637,7 @@
       }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160);
     }
     function back() {
+      if (imageMenu) { closeImageMenu(); return; }
       if (openActions) { closeActions(); return; }
       if (!activeId) { hide(); return; }
       if (busy || (editing && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
@@ -585,7 +648,17 @@
     }
     close.onclick = back;
     panel.addEventListener("cancel", event => { event.preventDefault(); back(); });
-    panel.addEventListener("click", event => { if (event.target === panel) hide(); });
+    panel.addEventListener("click", event => {
+      if (openActions && !event.target.closest(".question-note-row-actions button")) {
+        closeActions();
+        return;
+      }
+      if (imageMenu && !event.target.closest(".question-note-image-delete")) {
+        closeImageMenu();
+        return;
+      }
+      if (event.target === panel) hide();
+    });
 
     async function updateMarker(target = current) {
       if (!target || !store.hasCachedNotes()) return;

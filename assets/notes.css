@@ -48,7 +48,7 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 }
 .question-note-head h2 { margin: 0; line-height: 1.3; font-size: 1.08rem; }
 .question-note-caption { margin: .1rem 0 0; color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
-.question-note button, .question-note-picture button {
+.question-note button {
   min-height: 44px;
   padding: .35rem .5rem;
   border: 0;
@@ -117,6 +117,15 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note .question-note-thumbnail { display: block; padding: 0; max-width: 100%; overflow: hidden; background: transparent; line-height: 0; }
 .question-note-thumbnail img { display: block; max-width: 100%; width: auto; max-height: min(50dvh, 24rem); object-fit: contain; }
 .question-note .question-note-remove { background: transparent; color: var(--muted); font-size: .85rem; }
+.question-note-block.image { position: relative; }
+.question-note .question-note-image-delete {
+  position: absolute;
+  inset-block-start: .5rem;
+  inset-inline-end: .5rem;
+  background: #b9283c;
+  color: white;
+  box-shadow: 0 .2rem .75rem #15243d40;
+}
 .question-note-empty { margin: 1.9rem 0; text-align: center; color: var(--muted); }
 .question-note-footer {
   display: flex;
@@ -208,10 +217,7 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note-conflict p { margin: 0 0 .4rem; }
 .question-note-conflict summary { padding: .45rem 0; cursor: pointer; color: var(--primary-dark); }
 .question-note-conflict button { margin: .35rem .3rem 0 0; }
-.question-note-picture { width: min(72rem, calc(100% - 1rem)); max-width: none; max-height: calc(100dvh - 1rem); padding: .4rem; border: 0; border-radius: .7rem; background: #192435; color: white; }
-.question-note-picture::backdrop { background: #091222db; }
-.question-note-picture button { display: block; margin: 0 0 .25rem auto; min-width: 44px; color: white; background: #344052; font-size: 1.3rem; }
-.question-note-picture img { display: block; width: 100%; height: auto; max-height: calc(100dvh - 5rem); object-fit: contain; }
+#zoom .zclose { border: 0; cursor: pointer; }
 .question-note-capture {
   position: fixed;
   z-index: 3000;

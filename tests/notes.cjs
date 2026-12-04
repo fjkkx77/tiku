@@ -163,8 +163,32 @@ async function main() {
       ${body}.querySelector(':scope > .image:nth-child(2)') &&
       ${body}.querySelector(':scope > .text:nth-child(3)').textContent.startsWith('第二段')`, "save preserves mixed content order");
     await click(desktop, sheet + " .question-note-thumbnail");
-    await until(desktop, "document.querySelector('.question-note-picture').open", "image opens");
+    await until(desktop, "document.querySelector('#zoom')?.open && document.querySelector('#zoom img').naturalWidth>0", "shared viewer opens the image");
+    const imagePoint = await desktop.ev(`(() => {
+      const r = document.querySelector('#zoom img').getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    })()`);
+    await desktop.send("Input.dispatchMouseEvent", { type: "mouseWheel", ...imagePoint, deltaX: 0, deltaY: -200 });
+    await until(desktop, "!!document.querySelector('#zoom .box.zoomed')", "desktop wheel zoom");
+    for (const clickCount of [1,2]) {
+      await desktop.send("Input.dispatchMouseEvent", { type: "mousePressed", ...imagePoint, button: "left", clickCount });
+      await desktop.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...imagePoint, button: "left", clickCount });
+    }
+    await until(desktop, "document.querySelector('#zoom').open && !document.querySelector('#zoom .box.zoomed')",
+      "double-click resets zoom without closing");
     await click(desktop, ".question-note-picture button");
+    await until(desktop, "!document.querySelector('#zoom').open && document.activeElement.matches('.question-note-thumbnail')",
+      "closing the viewer restores focus to the note image");
+    const thumbnail = await desktop.ev(`(() => {
+      const r = document.querySelector('${sheet} .question-note-thumbnail').getBoundingClientRect();
+      return {x:r.left+r.width/2,y:r.top+r.height/2};
+    })()`);
+    await desktop.send("Input.dispatchMouseEvent", { type: "mousePressed", ...thumbnail, button: "right", clickCount: 1 });
+    await desktop.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...thumbnail, button: "right", clickCount: 1 });
+    await until(desktop, "!!document.querySelector('.question-note-image-delete')", "right-clicking a note image reveals delete");
+    await click(desktop, ".question-note-image-delete");
+    await until(desktop, `!document.querySelector('.question-note-thumbnail') && document.querySelector('${action}').textContent==='保存'`,
+      "right-click delete affects only the editable draft");
     await closeNote(desktop, false);
     await openNote(desktop, false);
     const legacyId = await desktop.ev(`document.querySelector('${sheet} [data-note-id]').dataset.noteId.split('~')[0]`);
@@ -220,6 +244,11 @@ async function main() {
     await desktop.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "right", clickCount: 1 });
     await desktop.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "right", clickCount: 1 });
     await until(desktop, "!!document.querySelector('.note-actions-menu .note-row-pin')", "right-click opens both actions");
+    await click(desktop, sheet + " .question-note-body");
+    await until(desktop, "document.querySelector('#questionNote').open && !document.querySelector('.note-actions-menu')",
+      "blank list space closes actions without closing the note list");
+    await desktop.send("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "right", clickCount: 1 });
+    await desktop.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "right", clickCount: 1 });
     await click(desktop, ".note-row-pin");
     await until(desktop, `${body}.querySelector('.question-note-row').textContent.includes('已置顶')`, "pinned note moves above newer notes");
     await openEntry(desktop, "只摘这句", false);
@@ -263,6 +292,25 @@ async function main() {
     }
     await sleep(380);
     await openEntry(phone, "第一段", true);
+    await click(phone, sheet + " .question-note-thumbnail", true);
+    await until(phone, "document.querySelector('#zoom').open && document.querySelector('#zoom img').naturalWidth>0", "phone opens the shared viewer");
+    const fingers = spread => [{ id: 0, x: 195-spread, y: 422 }, { id: 1, x: 195+spread, y: 422 }];
+    await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(16) });
+    for (const spread of [26, 42, 60, 84]) {
+      await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(spread) });
+    }
+    await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await until(phone, "!!document.querySelector('#zoom .box.zoomed')", "touch pinch zooms without dismissing");
+    await click(phone, "#zoom .zclose", true);
+    await click(phone, sheet + " .question-note-thumbnail", true);
+    await until(phone, "document.querySelector('#zoom').open && document.querySelector('#zoom img').naturalWidth>0 && !document.querySelector('#zoom .box.zoomed')", "reopen resets zoom");
+    await phone.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{x:195,y:350}] });
+    for (const y of [400, 465, 515, 550]) {
+      await phone.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{x:195,y}] });
+    }
+    await phone.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await until(phone, "!document.querySelector('#zoom').open && document.activeElement.matches('.question-note-thumbnail')",
+      "swiping the viewer down returns to the open note");
     await click(phone, sheet + " .question-note-editable-text.text:last-child", true);
     await until(phone, "document.activeElement.tagName==='TEXTAREA' && document.activeElement.value.startsWith('第二段')",
       "tapping the second paragraph edits there directly");
