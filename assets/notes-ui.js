@@ -46,8 +46,11 @@
           <button class="question-note-close" type="button" aria-label="关闭本题笔记" autofocus>×</button>
           <div><h2 id="questionNoteTitle">本题笔记</h2><p class="question-note-caption"></p></div>
           <button class="question-note-action" type="button">编辑</button>
+          <select class="question-note-sort" aria-label="笔记排序" hidden>
+            <option value="default">默认</option><option value="createdAt">创建时间</option><option value="updatedAt">修改时间</option>
+          </select>
         </div>
-        <div class="question-note-body"></div>
+        <div class="question-note-body"><div class="question-note-content"></div></div>
         <footer class="question-note-footer">
           <p class="question-note-status" role="status"></p>
           <button type="button" class="question-note-add" hidden>添加图片</button>
@@ -73,11 +76,19 @@
     const toast = document.createElement("div");
     toast.className = "question-note-toast";
     toast.setAttribute("role", "status");
-    document.body.append(panel, zoom, capture, toast);
+    const confirm = document.createElement("dialog");
+    confirm.className = "confirm-box question-note-confirm";
+    confirm.setAttribute("aria-labelledby", "questionNoteConfirmMessage");
+    confirm.innerHTML = '<div class="confirm-msg" id="questionNoteConfirmMessage"></div>' +
+      '<div class="confirm-btns"><button type="button" class="confirm-cancel" autofocus>取消</button>' +
+      '<button type="button" class="confirm-ok"></button></div>';
+    document.body.append(panel, zoom, confirm, capture, toast);
 
     const close = panel.querySelector(".question-note-close");
     const action = panel.querySelector(".question-note-action");
-    const body = panel.querySelector(".question-note-body");
+    const scroller = panel.querySelector(".question-note-body");
+    const body = scroller.firstElementChild;
+    const sort = panel.querySelector(".question-note-sort");
     const caption = panel.querySelector(".question-note-caption");
     const status = panel.querySelector(".question-note-status");
     const add = panel.querySelector(".question-note-add");
@@ -89,6 +100,35 @@
     let imageMenu;
     let current, opened, ctx, record, selected, toastTimer, closeTimer, touchY;
     let activeId, rows = [], listScroll = 0, reloadVersion = 0;
+    let finishConfirm;
+    confirm.querySelector(".confirm-cancel").onclick = () => finishConfirm?.(false);
+    confirm.querySelector(".confirm-ok").onclick = () => finishConfirm?.(true);
+    confirm.addEventListener("cancel", event => { event.preventDefault(); finishConfirm?.(false); });
+    try { sort.value = localStorage.getItem("tiku_note_sort") || "default"; } catch {}
+    if (!sort.value) sort.value = "default";
+    sort.onchange = () => {
+      try { localStorage.setItem("tiku_note_sort", sort.value); } catch {}
+      listScroll = 0;
+      showList();
+    };
+
+    function confirmNote(message, label) {
+      if (confirm.open) return Promise.resolve(false);
+      confirm.querySelector(".confirm-msg").textContent = message;
+      confirm.querySelector(".confirm-ok").textContent = label;
+      return new Promise(resolve => {
+        finishConfirm = value => {
+          finishConfirm = null;
+          confirm.close();
+          resolve(value);
+        };
+        confirm.showModal();
+      });
+    }
+
+    function changedDraft() {
+      return editing && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []);
+    }
     let openActions, swipe, suppressRowClick = 0;
     let caret, editBase, editing = false, busy = false, heldPointer, frame = 0;
 
@@ -201,7 +241,7 @@
         const item = makeBlock(block, editable, index);
         if (!editable && block.type !== "image") {
           item.classList.add("question-note-editable-text");
-          item.onclick = event => {
+          const editAt = event => {
             const selection = getSelection();
             if (selection && !selection.isCollapsed && item.contains(selection.anchorNode)) return;
             const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
@@ -210,6 +250,19 @@
             const offset = item.contains(node) && node.nodeType === Node.TEXT_NODE
               ? (point?.offset ?? range.startOffset) : block.value.length;
             showEdit(index, offset, item.offsetTop);
+          };
+          item.onclick = editAt;
+          let touch;
+          item.onpointerdown = event => {
+            touch = event.pointerType === "touch" && event.isPrimary ?
+              { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp } : null;
+          };
+          item.onpointercancel = () => { touch = null; };
+          item.onpointerup = event => {
+            const start = touch;
+            touch = null;
+            if (start?.id === event.pointerId && event.timeStamp - start.time < 450 &&
+                Math.hypot(event.clientX - start.x, event.clientY - start.y) < 8) editAt(event);
           };
         }
         body.append(item);
@@ -227,9 +280,10 @@
 
     async function changeEntry(note, deletion) {
       if (!opened || busy || note.conflict) return;
-      if (deletion && !window.confirm("删除这条笔记？")) return;
       const owner = opened;
-      listScroll = body.scrollTop;
+      if (deletion && !await confirmNote("删除这条笔记？", "删除")) return;
+      if (opened !== owner || activeId || busy) return;
+      listScroll = scroller.scrollTop;
       closeActions();
       busy = createNote.disabled = true;
       let message = "";
@@ -266,8 +320,9 @@
     }
 
     function sortNotes(notes) {
+      const date = note => sort.value === "createdAt" ? (note.createdAt || note.updatedAt) : note.updatedAt;
       return notes.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
-        b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+        date(b) - date(a) || a.id.localeCompare(b.id));
     }
 
     function showList(focusId) {
@@ -281,6 +336,8 @@
       close.textContent = "×";
       close.setAttribute("aria-label", "关闭本题笔记");
       action.hidden = true;
+      sort.hidden = false;
+      sort.disabled = !ctx || busy;
       action.disabled = createNote.disabled = !ctx || busy;
       createNote.hidden = false;
       add.hidden = removeNote.hidden = true;
@@ -289,7 +346,7 @@
       const list = document.createElement("ul");
       list.className = "question-note-list";
       let focusTarget;
-      for (const note of rows) {
+      for (const note of sortNotes(rows)) {
         const item = document.createElement("li");
         const button = document.createElement("button");
         button.type = "button";
@@ -301,7 +358,8 @@
         const lines = note.blocks.filter(block => block.type !== "image")
           .flatMap(block => block.value.split(/\r?\n/)).map(line => line.trim()).filter(Boolean);
         heading.textContent = lines.shift() || (images.length ? "图片笔记" : "待处理的笔记");
-        const date = note.updatedAt ? new Date(note.updatedAt).toLocaleDateString("zh-CN") : "";
+        const timestamp = sort.value === "createdAt" ? note.createdAt || note.updatedAt : note.updatedAt;
+        const date = timestamp ? new Date(timestamp).toLocaleDateString("zh-CN") : "";
         summary.textContent = [note.pinned ? "已置顶" : "", date, note.conflict ? "有同步冲突" : lines[0] ||
           (images.length ? images.length + " 张图片" : "")].filter(Boolean).join(" · ");
         copy.append(heading, summary);
@@ -317,11 +375,11 @@
         button.onclick = () => {
           if (Date.now() < suppressRowClick || busy) return;
           if (openActions) { closeActions(); return; }
-          listScroll = body.scrollTop;
+          listScroll = scroller.scrollTop;
           activeId = note.id;
           record = note;
           showRead();
-          body.scrollTop = 0;
+          scroller.scrollTop = 0;
           close.focus({ preventScroll: true });
         };
         button.oncontextmenu = event => {
@@ -346,12 +404,13 @@
         empty.textContent = "这道题还没有笔记。";
         body.append(empty);
       }
-      body.scrollTop = listScroll;
+      scroller.scrollTop = listScroll;
       if (focusId) (focusTarget || createNote).focus({ preventScroll: true });
     }
 
     function showRead(note = record) {
       editing = false;
+      sort.hidden = true;
       closeImageMenu();
       panel.classList.remove("note-list-view");
       close.textContent = "‹";
@@ -415,6 +474,7 @@
 
     function showEdit(targetIndex, offset, previousTop) {
       if (!ctx || busy) return;
+      sort.hidden = true;
       closeActions();
       closeImageMenu();
       editing = true;
@@ -428,7 +488,7 @@
       createNote.hidden = true;
       add.hidden = false;
       removeNote.hidden = true;
-      const scroll = body.scrollTop;
+      const scroll = scroller.scrollTop;
       body.replaceChildren();
       const blank = { type: "text", value: "" };
       const blocks = record?.blocks || [];
@@ -446,7 +506,7 @@
       const targetItem = target && body.children[editableBlocks.indexOf(target)];
       const matched = targetItem?.querySelector("textarea");
       const input = matched || body.querySelector("textarea");
-      body.scrollTop = matched ? scroll + matched.parentElement.offsetTop - previousTop : 0;
+      scroller.scrollTop = matched ? scroll + matched.parentElement.offsetTop - previousTop : 0;
       input.focus({ preventScroll: true });
       if (matched) { input.setSelectionRange(offset, offset); remember(input); }
       return targetItem;
@@ -529,7 +589,7 @@
     action.onclick = () => {
       if (!editing) {
         if (!activeId) {
-          listScroll = body.scrollTop;
+          listScroll = scroller.scrollTop;
           activeId = entryId(opened.id);
           record = null;
         }
@@ -541,8 +601,11 @@
       saveBlocks(blocks, editBase);
     };
     createNote.onclick = () => action.click();
-    removeNote.onclick = () => {
-      if (!busy && record && window.confirm("删除这条笔记？")) saveBlocks([], record.op);
+    removeNote.onclick = async () => {
+      const note = record;
+      const owner = opened;
+      if (!busy && note && await confirmNote("删除这条笔记？", "删除") &&
+          opened === owner && record === note && !busy) saveBlocks([], note.op);
     };
 
     function keyboardFit() {
@@ -550,6 +613,7 @@
       const focused = panel.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
       const inset = viewport && focused ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
       panel.style.setProperty("--note-keyboard", inset + "px");
+      document.documentElement.style.setProperty("--note-keyboard-cover", inset + "px");
       if (inset) document.activeElement.scrollIntoView({ block: "nearest" });
     }
     window.visualViewport?.addEventListener("resize", keyboardFit);
@@ -617,10 +681,12 @@
       if (event.cancelable) event.preventDefault();
     }, { passive: false });
 
-    function hide(force = false) {
+    async function hide(force = false) {
       if (!panel.open || (busy && !force)) return;
-      if (editing && !force && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
-          !window.confirm("放弃这次没有保存的修改？")) return;
+      const owner = opened;
+      if (!force && changedDraft() && !await confirmNote("放弃这次没有保存的修改？", "放弃修改")) return;
+      if (opened !== owner) return;
+      if (confirm.open) finishConfirm?.(false);
       if (zoom.open) zoom.close();
       closeActions();
       closeImageMenu();
@@ -632,17 +698,19 @@
         if (!opened && panel.open) {
           panel.close();
           document.documentElement.style.removeProperty("--note-scrollbar");
+          document.documentElement.style.removeProperty("--note-keyboard-cover");
           trigger.focus({ preventScroll: true });
         }
       }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160);
     }
-    function back() {
+    async function back() {
       if (imageMenu) { closeImageMenu(); return; }
       if (openActions) { closeActions(); return; }
       if (!activeId) { hide(); return; }
-      if (busy || (editing && JSON.stringify(gather()) !== JSON.stringify(record?.blocks || []) &&
-          !window.confirm("放弃这次没有保存的修改？"))) return;
       const focusId = activeId;
+      const owner = opened;
+      if (busy || (changedDraft() && !await confirmNote("放弃这次没有保存的修改？", "放弃修改"))) return;
+      if (opened !== owner || activeId !== focusId) return;
       showList(focusId);
       reloadOpen(opened, false).catch(() => {});
     }
@@ -692,7 +760,7 @@
               record?.conflict?.op !== next.conflict?.op) { record = next; showRead(); }
         } else {
           if ((openActions || swipe) && sameRows) return;
-          listScroll = body.scrollTop;
+          listScroll = scroller.scrollTop;
           showList(document.activeElement?.dataset.noteId);
         }
       }

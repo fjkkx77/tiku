@@ -183,7 +183,8 @@
       if (!validBlocks(blocks)) throw new Error("一条笔记最多放 8 张图片、1.6 万字。请删减一些内容后再保存。");
       return {
         version: before?.version || 0, blocks, pinned: Boolean(blocks.length && (pinned ?? before?.pinned)),
-        op: crypto.randomUUID(), updatedAt: Date.now(), pending: 1,
+        op: crypto.randomUUID(), createdAt: before?.createdAt || before?.updatedAt || Date.now(),
+        updatedAt: pinned === undefined ? Date.now() : before?.updatedAt || Date.now(), pending: 1,
         conflict: newer ? before : before?.conflict
       };
     });
@@ -220,7 +221,8 @@
       if (before?.conflict) return before;
       const write = before?.pending === 1;
       const result = write
-        ? await call(ctx, "write", { id, version: before.version, op: before.op, blocks: before.blocks, pinned: before.pinned === true })
+        ? await call(ctx, "write", { id, version: before.version, op: before.op, blocks: before.blocks,
+          pinned: before.pinned === true, createdAt: before.createdAt || before.updatedAt, updatedAt: before.updatedAt })
         : await call(ctx, "read", { id });
       const remote = result.note;
       if (!remote || !validBlocks(remote.blocks)) throw new Error("云端笔记无法读取");
@@ -291,7 +293,8 @@
     return {
       complete,
       notes: rows.filter(row => row.blocks.length || row.updatedAt).map(row => ({
-        id: row.id, updatedAt: row.updatedAt, blocks: row.blocks, pinned: row.pinned === true || undefined,
+        id: row.id, updatedAt: row.updatedAt, createdAt: row.createdAt || row.updatedAt,
+        blocks: row.blocks, pinned: row.pinned === true || undefined,
         alternate: row.conflict?.blocks.length ? row.conflict.blocks : undefined,
         alternatePinned: row.conflict?.pinned === true || undefined
       }))
@@ -325,6 +328,8 @@
           const conflict = note.alternate ? { blocks: note.alternate, pinned: note.alternatePinned === true,
             version: current?.version || 0, imported: true } : undefined;
           store.put({ scope: ctx.scope, id: note.id, version: current?.version || 0, updatedAt: note.updatedAt,
+            createdAt: Number.isSafeInteger(note.createdAt) && note.createdAt > 0 && note.createdAt <= note.updatedAt
+              ? note.createdAt : current?.createdAt || note.updatedAt,
             blocks: note.blocks, pinned: note.pinned === true, pending: 1, op: crypto.randomUUID(), conflict });
           done(++saved);
         };

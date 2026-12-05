@@ -104,6 +104,10 @@ async function openNote(browser, touch) {
 async function closeNote(browser, touch) {
   if (await browser.ev("!document.querySelector('#questionNote').classList.contains('note-list-view')")) {
     await click(browser, close, touch);
+    if (await browser.ev("document.querySelector('.question-note-confirm')?.open")) {
+      await click(browser, ".question-note-confirm .confirm-ok", touch);
+      await until(browser, "document.querySelector('#questionNote').classList.contains('note-list-view')", "discard returns to list");
+    }
   }
   await click(browser, close, touch);
   await until(browser, "!document.querySelector('#questionNote').open", "note closed");
@@ -135,6 +139,7 @@ async function main() {
     await until(desktop, `document.querySelector('${create}')?.hidden===false && document.querySelector('${action}').hidden`, "compose is in the footer");
     await click(desktop, create);
     await until(desktop, "document.activeElement.tagName==='TEXTAREA'", "edit focuses immediately");
+    await until(desktop, `${body}.scrollHeight - ${body}.clientHeight >= 64`, "empty note has scrollable writing space");
     const singleLine = await desktop.ev("document.activeElement.getBoundingClientRect().height");
     assert.ok(singleLine < 40, "a new note starts at one line");
     await desktop.send("Input.insertText", { text: "第一行\n第二行\n第三行\n" });
@@ -159,9 +164,10 @@ async function main() {
       getComputedStyle(field).borderTopWidth === '0px')`), "text around an image stays compact and borderless");
     checks += 2;
     await click(desktop, action);
-    await until(desktop, `${body}.querySelector(':scope > .text:first-child').textContent.startsWith('第一段') &&
-      ${body}.querySelector(':scope > .image:nth-child(2)') &&
-      ${body}.querySelector(':scope > .text:nth-child(3)').textContent.startsWith('第二段')`, "save preserves mixed content order");
+    await until(desktop, `${body}.querySelector('.question-note-content > .text:first-child')?.textContent.startsWith('第一段') &&
+      ${body}.querySelector('.question-note-content > .image:nth-child(2)') &&
+      ${body}.querySelector('.question-note-content > .text:nth-child(3)')?.textContent.startsWith('第二段')`, "save preserves mixed content order");
+    await until(desktop, `${body}.scrollHeight - ${body}.clientHeight >= 64`, "short read view remains scrollable");
     await click(desktop, sheet + " .question-note-thumbnail");
     await until(desktop, "document.querySelector('#zoom')?.open && document.querySelector('#zoom img').naturalWidth>0", "shared viewer opens the image");
     const imagePoint = await desktop.ev(`(() => {
@@ -189,6 +195,11 @@ async function main() {
     await click(desktop, ".question-note-image-delete");
     await until(desktop, `!document.querySelector('.question-note-thumbnail') && document.querySelector('${action}').textContent==='保存'`,
       "right-click delete affects only the editable draft");
+    await click(desktop, close);
+    await until(desktop, "document.querySelector('.question-note-confirm').open", "dirty draft opens the site confirmation");
+    await click(desktop, ".question-note-confirm .confirm-cancel");
+    await until(desktop, `!document.querySelector('.question-note-confirm').open && document.querySelector('${action}').textContent==='保存'`,
+      "cancel keeps the draft open");
     await closeNote(desktop, false);
     await openNote(desktop, false);
     const legacyId = await desktop.ev(`document.querySelector('${sheet} [data-note-id]').dataset.noteId.split('~')[0]`);
@@ -213,6 +224,7 @@ async function main() {
     await desktop.ev(`[...${body}.querySelectorAll('.question-note-row')].find(button => button.textContent.includes('旧版图文笔记'))
       .dispatchEvent(new KeyboardEvent('keydown',{key:'ContextMenu',bubbles:true,cancelable:true}))`);
     await click(desktop, ".note-row-delete");
+    await click(desktop, ".question-note-confirm .confirm-ok");
     await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===1 &&
       ${body}.querySelector('strong').textContent.startsWith('第一段')`, "delete only removes the selected entry");
     await closeNote(desktop, false);
@@ -235,6 +247,19 @@ async function main() {
     await openNote(desktop, false);
     await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===2 &&
       !${body}.querySelector('blockquote')`, "manual note and AI quote have separate rows");
+    await desktop.ev(`(async ()=>{
+      const row=[...${body}.querySelectorAll('.question-note-row')].find(el=>el.textContent.includes('第一段'));
+      await TikuNotes.save(await TikuNotes.context(),row.dataset.noteId,blocks=>blocks);
+    })()`);
+    for (const [mode, first] of [["createdAt", "只摘这句"], ["updatedAt", "第一段"], ["default", "第一段"]]) {
+      await desktop.ev(`(() => {
+        const select=document.querySelector('.question-note-sort');
+        select.value=${JSON.stringify(mode)};
+        select.dispatchEvent(new Event('change'));
+      })()`);
+      await until(desktop, `${body}.querySelector('.question-note-row strong')?.textContent.startsWith(${JSON.stringify(first)})`,
+        "sort order follows " + mode);
+    }
     const originalRow = sheet + " .question-note-row[data-note-id*='~']";
     const point = await desktop.ev(`(() => {
       const row = [...document.querySelectorAll(${JSON.stringify(originalRow)})].find(el => el.textContent.includes('第一段'));
@@ -369,6 +394,18 @@ async function main() {
       await practice(narrow, base);
       await openNote(narrow, true);
       await click(narrow, create, true);
+      await narrow.ev(`(() => {
+        const vv=visualViewport;
+        Object.defineProperty(vv,'height',{configurable:true,value:innerHeight-350});
+        vv.dispatchEvent(new Event('resize'));
+      })()`);
+      await until(narrow, `(() => {
+        const panel=document.querySelector('#questionNote');
+        return getComputedStyle(panel).getPropertyValue('--note-keyboard')==='350px' &&
+          getComputedStyle(panel,'::backdrop').backgroundImage.includes('350px') &&
+          panel.getBoundingClientRect().bottom <= innerHeight-349;
+      })()`, "keyboard leaves an opaque cover and a visible footer");
+      await narrow.ev("delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize'))");
       await narrow.send("Input.insertText", { text: "手机上的笔记正文".repeat(15) });
       assert.ok(await narrow.ev(`(() => {
         const sheet = document.querySelector('#questionNote');

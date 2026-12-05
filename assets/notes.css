@@ -38,7 +38,7 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note-sheet { display: flex; flex-direction: column; min-width: 0; width: 100%; }
 .question-note-head {
   display: grid;
-  grid-template-columns: 4.2rem minmax(0,1fr) 4.2rem;
+  grid-template-columns: 4.2rem minmax(0,1fr) auto;
   align-items: center;
   gap: .3rem;
   padding: .55rem .7rem;
@@ -61,22 +61,36 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note button:disabled { opacity: .6; cursor: wait; }
 .question-note .question-note-close { justify-self: start; min-width: 44px; font-size: 1.35rem; font-weight: 400; color: var(--muted); background: transparent; }
 .question-note .question-note-action { font-weight: 600; }
+.question-note-sort {
+  min-height: 44px;
+  padding: .25rem .5rem;
+  border: 1px solid var(--border);
+  border-radius: .55rem;
+  color: var(--primary-dark);
+  background: var(--card);
+  font: inherit;
+}
 .question-note-body {
-  min-height: min(12rem, max(2.75rem, calc(100dvh - var(--note-keyboard) - 10rem)));
-  padding: .9rem clamp(.9rem, 4vw, 1.35rem);
+  --note-body-height: max(2.75rem, min(55dvh, calc(100dvh - var(--note-keyboard) - 10rem)));
+  height: var(--note-body-height);
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
   scrollbar-color: #8c9ab0 transparent;
   scrollbar-gutter: stable;
 }
-.question-note:not(.note-list-view) .question-note-body {
-  max-height: min(55dvh, calc(100dvh - var(--note-keyboard) - 9rem));
+.question-note-content {
+  box-sizing: border-box;
+  padding: .9rem clamp(.9rem, 4vw, 1.35rem) 3rem;
+}
+.question-note:not(.note-list-view) .question-note-content {
+  min-height: calc(var(--note-body-height) + 5rem);
 }
 .question-note-editable-text { cursor: text; }
 .question-note-block { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .question-note-block + .question-note-block { margin-top: .8rem; }
-.question-note-block.quote { margin-inline: 0; padding: .55rem .75rem; border-left: 3px solid #b6cdfa; border-radius: .2rem .5rem .5rem .2rem; background: #f4f7fd; }
+.question-note-block.quote { margin-inline: 0; padding: .55rem .75rem; border-radius: .5rem; background: #f4f7fd; }
 .question-note-block[data-editor-value] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -110,7 +124,6 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 }
 .question-note .question-note-block textarea:focus-visible {
   outline: none;
-  box-shadow: -2px 0 var(--primary-dark);
 }
 .question-note-block:not(:only-child) textarea:not(:focus)::placeholder { color: transparent; }
 .question-note-block[data-editor-value] + .question-note-block[data-editor-value] { margin-top: .35rem; }
@@ -157,7 +170,13 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note .question-note-delete { color: #a32732; background: transparent; }
 .question-note.note-list-view { background: #f1f4f9; }
 .note-list-view .question-note-head { background: transparent; }
-.note-list-view .question-note-body { min-height: min(22rem, 60dvh); }
+.question-note-confirm { width: min(320px, calc(100% - 2rem)); border: 0; padding: 0; animation: noteConfirmFade .15s ease; }
+@keyframes noteConfirmFade { from { opacity: 0; } to { opacity: 1; } }
+.question-note-confirm::backdrop { background: #15243d65; touch-action: none; }
+.question-note-confirm .confirm-btns button { min-height: 44px; }
+@media (prefers-reduced-motion: reduce) {
+  .question-note-confirm { animation: none; }
+}
 .question-note-list {
   list-style: none;
   margin: 0;
@@ -256,6 +275,10 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 }
 .question-note-toast.visible { opacity: 1; transform: translateX(-50%); }
 @media (max-width: 42rem) {
+  .question-note.visible::backdrop {
+    background: linear-gradient(to top, var(--card, #fff) 0 var(--note-keyboard-cover, 0px),
+      #15243d80 var(--note-keyboard-cover, 0px));
+  }
   .question-note {
     width: 100%;
     max-height: calc(100dvh - var(--note-keyboard) - .8rem);
