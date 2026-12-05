@@ -19,17 +19,23 @@ const validId = value => typeof value === "string" &&
 const empty = { version: 0, blocks: [] };
 const imagePattern = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 const maxImageLength = 320 * 1024;
+const maxExcerptMarkup = 192 * 1024;
 
 function cleanBlocks(blocks) {
   if (!Array.isArray(blocks) || blocks.length > 16008) return null;
-  let images = 0, characters = 0;
+  let images = 0, characters = 0, markup = 0;
   const clean = [];
   for (const block of blocks) {
     if (!block || typeof block.value !== "string") return null;
     if (block.type === "image" && ++images <= 8 && block.value.length <= maxImageLength && imagePattern.test(block.value)) {
       clean.push({ type: "image", value: block.value });
     } else if ((block.type === "text" || block.type === "quote") && block.value.trim() && (characters += block.value.length) <= 16000) {
-      clean.push({ type: block.type, value: block.value });
+      const entry = { type: block.type, value: block.value };
+      if (block.html !== undefined) {
+        if (block.type !== "quote" || typeof block.html !== "string" || (markup += block.html.length) > maxExcerptMarkup) return null;
+        entry.html = block.html;
+      }
+      clean.push(entry);
     } else return null;
   }
   return clean;

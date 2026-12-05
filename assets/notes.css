@@ -32,6 +32,13 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   overscroll-behavior: contain;
 }
 .question-note[open] { display: flex; bottom: var(--note-keyboard); }
+.question-note.note-keyboard-open {
+  top: max(var(--note-viewport-top, 0px), env(safe-area-inset-top, 0px));
+  height: auto;
+  max-height: none;
+  margin-block: 0;
+  overflow: clip;
+}
 .question-note.visible { opacity: 1; transform: none; }
 .question-note::backdrop { background: #15243d00; transition: background-color .16s ease; touch-action: none; }
 .question-note.visible::backdrop { background: #15243d80; }
@@ -79,6 +86,7 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   scrollbar-width: thin;
   scrollbar-color: #8c9ab0 transparent;
   scrollbar-gutter: stable;
+  scroll-padding-block: .45rem;
 }
 .question-note-content {
   box-sizing: border-box;
@@ -90,12 +98,12 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note-editable-text { cursor: text; }
 .question-note-block { min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .question-note-block + .question-note-block { margin-top: .8rem; }
-.question-note-block[data-editor-value] {
+.question-note-field {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   font-size: 1rem;
 }
-.question-note-block[data-editor-value]::after,
+.question-note-measure,
 .question-note-block textarea {
   grid-area: 1 / 1;
   min-width: 0;
@@ -106,10 +114,9 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.question-note-block[data-editor-value]::after {
-  /* Keep the last line measurable, including when it is empty. */
-  content: attr(data-editor-value) " ";
+.question-note-measure {
   visibility: hidden;
+  user-select: none;
 }
 .question-note-block textarea {
   display: block;
@@ -125,7 +132,12 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   outline: none;
 }
 .question-note-block:not(:only-child) textarea:not(:focus)::placeholder { color: transparent; }
-.question-note-block[data-editor-value] + .question-note-block[data-editor-value] { margin-top: .35rem; }
+.question-note-field + .question-note-field { margin-top: .35rem; }
+.question-note-block .tutor-answer { min-width: 0; }
+.question-note-block .tutor-answer :is(pre, table, .katex-display) { overscroll-behavior-x: contain; }
+.question-note-block :is(th, td)[align="left"] { text-align: left; }
+.question-note-block :is(th, td)[align="center"] { text-align: center; }
+.question-note-block :is(th, td)[align="right"] { text-align: right; }
 .question-note .question-note-thumbnail { display: block; padding: 0; max-width: 100%; overflow: hidden; background: transparent; line-height: 0; }
 .question-note-thumbnail img { display: block; max-width: 100%; width: auto; max-height: min(50dvh, 24rem); object-fit: contain; }
 .question-note .question-note-remove { background: transparent; color: var(--muted); font-size: .85rem; }
@@ -167,6 +179,9 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
 .question-note [hidden], .question-note-capture[hidden] { display: none; }
 .question-note-add, .question-note-delete { flex: none; margin-inline-start: auto; }
 .question-note .question-note-delete { color: #a32732; background: transparent; }
+.note-keyboard-open :is(.question-note-head, .question-note-footer) { flex: none; }
+.note-keyboard-open .question-note-body { flex: 1; height: auto; }
+.question-note.note-keyboard-open .question-note-content { min-height: 100%; }
 .question-note.note-list-view { background: #f1f4f9; }
 .note-list-view .question-note-head { background: transparent; }
 .question-note-confirm { width: min(320px, calc(100% - 2rem)); border: 0; padding: 0; animation: noteConfirmFade .15s ease; }

@@ -35,7 +35,39 @@
     } finally { URL.revokeObjectURL(url); }
   }
 
-  function create({ trigger, log, beforeOpen }) {
+  const excerptAttributes = ("class align start colspan rowspan xmlns encoding display mathvariant stretchy fence separator " +
+    "accent accentunder linethickness width height depth columnalign rowalign columnspacing rowspacing lspace rspace").split(" ");
+  const excerptOptions = {
+    ALLOWED_TAGS: ("p br div span strong b em i del s u sub sup code pre blockquote h1 h2 h3 h4 h5 h6 hr ul ol li " +
+      "table thead tbody tfoot tr th td a math semantics annotation mrow mi mn mo mtext mspace mfrac msqrt mroot " +
+      "msub msup msubsup munder mover munderover mtable mtr mtd mstyle mpadded mphantom menclose").split(" "),
+    ALLOWED_ATTR: ["href", ...excerptAttributes],
+    ADD_URI_SAFE_ATTR: excerptAttributes,
+    ALLOWED_URI_REGEXP: /^https?:\/\//i,
+    ALLOW_DATA_ATTR: false,
+    ALLOW_ARIA_ATTR: false,
+    RETURN_DOM_FRAGMENT: true
+  };
+
+  function cloneExcerpt(range, answer) {
+    const container = document.createElement("div");
+    container.append(range.cloneContents());
+    // cloneContents omits common ancestors, including a partially selected cell or emphasis.
+    const common = range.commonAncestorContainer;
+    for (let parent = common.nodeType === Node.ELEMENT_NODE ? common : common.parentElement;
+         parent && parent !== answer; parent = parent.parentElement) {
+      const wrapper = parent.cloneNode(false);
+      wrapper.append(...container.childNodes);
+      container.append(wrapper);
+    }
+    container.querySelectorAll("button, .tutor-copy-status").forEach(node => node.remove());
+    for (const cell of container.querySelectorAll("th, td")) {
+      if (/^(left|center|right)$/.test(cell.style.textAlign)) cell.align = cell.style.textAlign;
+    }
+    return container.innerHTML;
+  }
+
+  function create({ trigger, log, beforeOpen, loadSanitizer }) {
     const panel = document.createElement("dialog");
     panel.className = "question-note";
     panel.id = "questionNote";
@@ -98,7 +130,7 @@
     const picture = zoom.querySelector("img");
     const zoomer = window.SGZoom?.mount(zoom);
     let imageMenu;
-    let current, opened, ctx, record, selected, toastTimer, closeTimer, touchY;
+    let current, opened, ctx, record, selected, toastTimer, closeTimer, touchPoint;
     let activeId, rows = [], listScroll = 0, reloadVersion = 0;
     let finishConfirm;
     confirm.querySelector(".confirm-cancel").onclick = () => finishConfirm?.(false);
@@ -131,6 +163,27 @@
     }
     let openActions, swipe, suppressRowClick = 0;
     let caret, editBase, editing = false, busy = false, heldPointer, frame = 0;
+    const originalQuotes = new WeakMap();
+
+    async function sanitizeExcerpt(html) {
+      const purify = await loadSanitizer();
+      if (!purify?.isSupported) return null;
+      const fragment = purify.sanitize(html, excerptOptions);
+      for (const node of fragment.querySelectorAll("[class]")) {
+        const classes = [...node.classList].filter(name => /^(?:hljs-[\w-]+|katex(?:-mathml|-display)?|tutor-citation)$/.test(name));
+        if (classes.length) node.setAttribute("class", classes.join(" "));
+        else node.removeAttribute("class");
+      }
+      for (const link of fragment.querySelectorAll("a[href]")) {
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+      }
+      return fragment;
+    }
+
+    function measureInput(input) {
+      input.nextElementSibling.textContent = input.value + " ";
+    }
 
     function notify(message) {
       toast.textContent = message;
@@ -217,11 +270,11 @@
         const input = document.createElement("textarea");
         input.rows = 1;
         input.value = block.value;
-        item.dataset.editorValue = input.value;
+        item.classList.add("question-note-field");
         input.maxLength = store.limits.characters;
         input.placeholder = "写下你的理解或易错点…";
         input.setAttribute("aria-label", block.type === "quote" ? "AI 回答摘录" : "笔记文字");
-        input.addEventListener("input", () => { item.dataset.editorValue = input.value; });
+        input.addEventListener("input", () => measureInput(input));
         for (const event of ["focus", "input", "click", "keyup", "select"]) input.addEventListener(event, () => remember(input));
         input.addEventListener("paste", event => {
           const pasted = [...event.clipboardData.files].filter(item => item.type.startsWith("image/"));
@@ -230,8 +283,22 @@
           remember(input);
           insertImages(pasted);
         });
-        item.append(input);
-      } else item.textContent = block.value;
+        const measure = document.createElement("div");
+        measure.className = "question-note-measure";
+        measure.setAttribute("aria-hidden", "true");
+        item.append(input, measure);
+        measureInput(input);
+        if (block.html) originalQuotes.set(item, block);
+      } else {
+        item.textContent = block.value;
+        if (block.type === "quote" && block.html) sanitizeExcerpt(block.html).then(fragment => {
+          if (!fragment?.firstElementChild) return;
+          const excerpt = document.createElement("div");
+          excerpt.className = "tutor-answer";
+          excerpt.append(fragment);
+          item.replaceChildren(excerpt);
+        });
+      }
       item.dataset.type = block.type;
       return item;
     }
@@ -242,12 +309,13 @@
         if (!editable && block.type !== "image") {
           item.classList.add("question-note-editable-text");
           const editAt = event => {
+            if (block.html && event.target.closest("a, table, pre, math")) return;
             const selection = getSelection();
             if (selection && !selection.isCollapsed && item.contains(selection.anchorNode)) return;
             const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
             const range = point ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
             const node = point?.offsetNode || range?.startContainer;
-            const offset = item.contains(node) && node.nodeType === Node.TEXT_NODE
+            const offset = !block.html && item.contains(node) && node.nodeType === Node.TEXT_NODE
               ? (point?.offset ?? range.startOffset) : block.value.length;
             showEdit(index, offset, item.offsetTop);
           };
@@ -470,6 +538,7 @@
 
     function remember(input) {
       caret = { input, start: input.selectionStart, end: input.selectionEnd, value: input.value };
+      if (document.activeElement === input) scheduleKeyboardFit();
     }
 
     function showEdit(targetIndex, offset, previousTop) {
@@ -513,10 +582,12 @@
     }
 
     function gather() {
-      return [...body.children].map(el => ({
-        type: el.dataset.type,
-        value: el.dataset.type === "image" ? el.querySelector("img").src : el.querySelector("textarea").value
-      })).filter(block => block.value.trim());
+      return [...body.children].map(item => {
+        const type = item.dataset.type;
+        const value = type === "image" ? item.querySelector("img").src : item.querySelector("textarea").value;
+        const quote = originalQuotes.get(item);
+        return quote?.value === value ? quote : { type, value };
+      }).filter(block => block.value.trim());
     }
 
     async function insertImages(files) {
@@ -539,16 +610,18 @@
         const location = at?.input.isConnected ? at.input.parentElement : null;
         if (location && at.input.value === at.value) {
           const previous = at.value;
-          const end = makeBlock({ type: location.dataset.type, value: previous.slice(at.end) }, true);
+          const after = previous.slice(at.end);
+          const quote = originalQuotes.get(location);
+          const end = makeBlock(quote?.value === after ? quote : { type: location.dataset.type, value: after }, true);
           at.input.value = previous.slice(0, at.start);
-          location.dataset.editorValue = at.input.value;
+          measureInput(at.input);
           location.after(...pictures, end);
           const next = end.querySelector("textarea");
           caret = { input: next, start: 0, end: 0, value: next.value };
         } else {
           body.append(...pictures, makeBlock({ type: "text", value: "" }, true));
         }
-        pictures[0].scrollIntoView({ block: "nearest" });
+        revealInBody(pictures[0].getBoundingClientRect());
         status.textContent = "图片已插入";
       } catch { status.textContent = "这张图没有加进来。请试试较小的 JPG、PNG 或 WebP 图片。"; }
       finally { busy = action.disabled = add.disabled = false; }
@@ -608,17 +681,43 @@
           opened === owner && record === note && !busy) saveBlocks([], note.op);
     };
 
-    function keyboardFit() {
-      const viewport = window.visualViewport;
-      const focused = panel.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA";
-      const inset = viewport && focused ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
-      panel.style.setProperty("--note-keyboard", inset + "px");
-      document.documentElement.style.setProperty("--note-keyboard-cover", inset + "px");
-      if (inset) document.activeElement.scrollIntoView({ block: "nearest" });
+    function revealInBody(rect) {
+      const area = scroller.getBoundingClientRect();
+      const gap = parseFloat(getComputedStyle(scroller).scrollPaddingTop) || 0;
+      if (rect.top < area.top + gap) scroller.scrollTop += rect.top - area.top - gap;
+      else if (rect.bottom > area.bottom - gap) scroller.scrollTop += rect.bottom - area.bottom + gap;
     }
-    window.visualViewport?.addEventListener("resize", keyboardFit);
-    window.visualViewport?.addEventListener("scroll", keyboardFit);
-    panel.addEventListener("focusout", () => requestAnimationFrame(keyboardFit));
+
+    let keyboardFrame = 0;
+    function scheduleKeyboardFit() {
+      if (!keyboardFrame) keyboardFrame = requestAnimationFrame(keyboardFit);
+    }
+    function keyboardFit() {
+      keyboardFrame = 0;
+      const viewport = window.visualViewport;
+      const input = document.activeElement;
+      const focused = input?.tagName === "TEXTAREA" && scroller.contains(input);
+      const open = panel.open && viewport && Math.abs(viewport.scale - 1) < .01 && innerHeight - viewport.height > 1 &&
+        (focused || panel.classList.contains("note-keyboard-open"));
+      const top = open ? Math.max(0, viewport.offsetTop) : 0;
+      const inset = open ? Math.max(0, innerHeight - viewport.height - viewport.offsetTop) : 0;
+      panel.classList.toggle("note-keyboard-open", Boolean(open));
+      panel.style.setProperty("--note-viewport-top", top + "px");
+      panel.style.setProperty("--note-keyboard", inset + "px");
+      if (panel.open) document.documentElement.style.setProperty("--note-keyboard-cover", inset + "px");
+      if (!open || !focused) return;
+      // Keep only the caret's line in view. A whole textarea can be far taller than the screen.
+      const range = document.createRange();
+      const measure = input.nextElementSibling.firstChild;
+      const offset = input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+      range.setStart(measure, Math.min(offset, measure.length));
+      range.collapse(true);
+      const rect = range.getBoundingClientRect();
+      if (rect.height) revealInBody(rect);
+    }
+    window.visualViewport?.addEventListener("resize", scheduleKeyboardFit);
+    window.visualViewport?.addEventListener("scroll", scheduleKeyboardFit);
+    panel.addEventListener("focusout", scheduleKeyboardFit);
     body.addEventListener("touchstart", event => {
       swipe = null;
       if (busy || activeId || event.touches.length !== 1) return;
@@ -664,18 +763,22 @@
       else item.style.setProperty("--note-swipe-x", (side === "left" ? -width : width) + "px");
     }, { passive: true });
     body.addEventListener("touchcancel", () => { swipe = null; closeActions(); }, { passive: true });
-    panel.addEventListener("touchstart", event => { touchY = event.touches[0]?.clientY; }, { passive: true });
+    panel.addEventListener("touchstart", event => { touchPoint = event.touches[0]; }, { passive: true });
     panel.addEventListener("touchmove", event => {
       if (event.defaultPrevented) return;
       const point = event.touches[0];
-      if (!point || event.touches.length !== 1 || touchY === undefined) return;
-      const distance = point.clientY - touchY;
-      if (Math.abs(distance) < 4) return;
-      touchY = point.clientY;
+      if (!point || event.touches.length !== 1 || !touchPoint) return;
+      const dx = point.clientX - touchPoint.clientX;
+      const dy = point.clientY - touchPoint.clientY;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 4) return;
+      touchPoint = point;
       let target = document.elementFromPoint(point.clientX, point.clientY);
       while (target && panel.contains(target) && target !== panel) {
-        if (/(auto|scroll)/.test(getComputedStyle(target).overflowY) &&
-            (distance > 0 ? target.scrollTop > 0 : target.scrollTop + target.clientHeight < target.scrollHeight - 1)) return;
+        const style = getComputedStyle(target);
+        if (Math.abs(dx) > Math.abs(dy) && /(auto|scroll)/.test(style.overflowX) &&
+            (dx > 0 ? target.scrollLeft > 0 : target.scrollLeft + target.clientWidth < target.scrollWidth - 1)) return;
+        if (Math.abs(dy) >= Math.abs(dx) && /(auto|scroll)/.test(style.overflowY) &&
+            (dy > 0 ? target.scrollTop > 0 : target.scrollTop + target.clientHeight < target.scrollHeight - 1)) return;
         target = target.parentElement;
       }
       if (event.cancelable) event.preventDefault();
@@ -697,6 +800,8 @@
       closeTimer = setTimeout(() => {
         if (!opened && panel.open) {
           panel.close();
+          panel.classList.remove("note-keyboard-open");
+          scheduleKeyboardFit();
           document.documentElement.style.removeProperty("--note-scrollbar");
           document.documentElement.style.removeProperty("--note-keyboard-cover");
           trigger.focus({ preventScroll: true });
@@ -815,7 +920,7 @@
         rect.bottom > Math.max(clip.top, topEdge) && rect.top < Math.min(clip.bottom, bottomEdge));
       if (!text || !ends.length) { clearCapture(); return; }
       const end = ends.at(-1);
-      selected = { target: current, text };
+      selected = { target: current, text, range: range.cloneRange(), answer };
       capture.hidden = false;
       const width = capture.offsetWidth;
       const height = capture.offsetHeight;
@@ -865,13 +970,24 @@
     async function saveSelection() {
       const choice = selected;
       if (!choice || choice.target !== current) return;
+      const html = cloneExcerpt(choice.range, choice.answer);
       beforeOpen();
       clearCapture();
       getSelection()?.removeAllRanges();
       if (choice.text.length > store.limits.characters) { notify("选中的文字太长，请分段添加。"); return; }
       try {
-        const c = await store.context();
-        await store.save(c, entryId(choice.target.id), () => [{ type: "quote", value: choice.text }]);
+        const block = { type: "quote", value: choice.text };
+        const [fragment, c] = await Promise.all([sanitizeExcerpt(html), store.context()]);
+        if (fragment?.firstElementChild) {
+          const container = document.createElement("div");
+          container.append(fragment);
+          if (container.innerHTML.length > store.limits.excerptMarkup) {
+            notify("选中的内容排版较多，请分段添加。");
+            return;
+          }
+          block.html = container.innerHTML;
+        }
+        await store.save(c, entryId(choice.target.id), () => [block]);
         notify("已存为一条本题笔记");
       } catch (error) { notify(error.message || "没有添加成功，请再试一次。"); }
     }

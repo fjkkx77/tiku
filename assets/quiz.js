@@ -392,6 +392,7 @@ const questionNoteIds = new Map();
   }
 }
 const questionNotes = window.TikuNoteUI?.create({
+  loadSanitizer: () => loadQuizAsset("purify").then(() => window.DOMPurify),
   trigger: $("questionNoteEntry"), log: $("tutorLog"),
   beforeOpen: () => { clearAutoAdvance(); keepDraft(); }
 });
@@ -1283,15 +1284,23 @@ function keepDraftNow(){ if(session && isActive("screen-quiz")){ keepDraft(); cl
 const tutorAssets = new URL(".", document.currentScript.src);
 const tutorStamp = new URL(document.currentScript.src).search;
 const tutorWide = matchMedia("(min-width: 68rem) and (hover: hover) and (pointer: fine)");
+const quizAssetLoads = new Map();
 var tutorState, tutorRenderer, tutorRendererReady, tutorUnlockRequest, tutorAfterUnlock, tutorUnlockFocus, tutorDeviceId;
 
-function loadTutorRenderer(){
-  return tutorRenderer ??= Promise.all(["marked", "purify", "katex", "highlight", "tutor-render"].map(name => new Promise(resolve => {
+function loadQuizAsset(name){
+  if (!quizAssetLoads.has(name)) quizAssetLoads.set(name, new Promise(resolve => {
     const script = document.createElement("script");
     script.src = new URL(name + ".js" + tutorStamp, tutorAssets);
-    script.onload = script.onerror = resolve;
+    script.onload = () => resolve();
+    script.onerror = () => { quizAssetLoads.delete(name); resolve(); };
     document.head.append(script);
-  }))).then(() => { tutorRendererReady = true; });
+  }));
+  return quizAssetLoads.get(name);
+}
+
+function loadTutorRenderer(){
+  return tutorRenderer ??= Promise.all(["marked", "purify", "katex", "highlight", "tutor-render"].map(loadQuizAsset))
+    .then(() => { tutorRendererReady = true; });
 }
 
 function tutorEndpoint(){

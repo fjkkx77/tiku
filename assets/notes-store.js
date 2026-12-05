@@ -1,7 +1,7 @@
 (function () {
   "use strict";
 
-  const limits = { images: 8, imageLength: 320 * 1024, characters: 16000 };
+  const limits = { images: 8, imageLength: 320 * 1024, characters: 16000, excerptMarkup: 192 * 1024 };
   const idPattern = /^[a-z0-9_-]{1,40}(\.[a-z0-9_-]{1,24}){3}(~[a-f0-9]{32})?$/;
   const imagePattern = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
   const activeRequests = new Map();
@@ -140,12 +140,14 @@
 
   function validBlocks(blocks) {
     if (!Array.isArray(blocks) || blocks.length > limits.characters + limits.images) return false;
-    let images = 0, characters = 0;
+    let images = 0, characters = 0, markup = 0;
     return blocks.every(block => {
       if (!block || typeof block.value !== "string") return false;
       if (block.type === "image") {
         return ++images <= limits.images && block.value.length <= limits.imageLength && imagePattern.test(block.value);
       }
+      if (block.html !== undefined && (block.type !== "quote" || typeof block.html !== "string" ||
+          (markup += block.html.length) > limits.excerptMarkup)) return false;
       return (block.type === "text" || block.type === "quote") && Boolean(block.value.trim()) &&
         (characters += block.value.length) <= limits.characters;
     });

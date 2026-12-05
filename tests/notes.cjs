@@ -11,6 +11,11 @@ const notes = new Map(), regular = new Map();
 const code = "test-notes-practice";
 const otherCode = "test-notes-isolated";
 let checks = 0;
+const layoutFailures = [];
+function verifyLayout(result, name) {
+  if (result) checks++;
+  else layoutFailures.push(name);
+}
 
 function listen(server) {
   return new Promise(resolve => server.listen(0, "127.0.0.1", () => resolve("http://127.0.0.1:" + server.address().port)));
@@ -131,6 +136,13 @@ async function main() {
     process.env.KV_REST_API_URL = await listen(redis);
     process.env.KV_REST_API_TOKEN = "fixture";
     const base = await listen(site);
+    if (process.argv.includes("--layout")) {
+      await checkMobileLayout(base, browsers);
+      assert.deepEqual(layoutFailures, []);
+      for (const browser of browsers) assert.deepEqual(browser.errors, []);
+      console.log("本题笔记手机布局专项通过 " + checks + " 项");
+      return;
+    }
     const desktop = await open(1280, 850, 1);
     browsers.push(desktop);
     await desktop.send("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -278,6 +290,9 @@ async function main() {
     await until(desktop, `${body}.querySelector('.question-note-row').textContent.includes('已置顶')`, "pinned note moves above newer notes");
     await openEntry(desktop, "只摘这句", false);
     await until(desktop, `${body}.querySelector('blockquote')?.textContent==='只摘这句，再包含 SEEK_SET。'`, "exact selected text saved");
+    await sleep(500);
+    verifyLayout(await desktop.ev(`${body}.querySelector('blockquote strong')?.textContent === '只摘这句' &&
+      ${body}.querySelector('blockquote code')?.textContent === 'SEEK_SET'`), "selected bold and inline code survive reading");
     function plainQuote() {
       const style = getComputedStyle(document.querySelector(".question-note-block.quote"));
       return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.paddingLeft === "0px" &&
@@ -287,6 +302,10 @@ async function main() {
     await click(desktop, action);
     assert.ok(await desktop.ev(`(${plainQuote})()`) && await desktop.ev("document.activeElement.tagName==='TEXTAREA'"),
       "AI excerpts use the same plain body style while editing");
+    await click(desktop, action);
+    await until(desktop, `Boolean(${body}.querySelector('blockquote'))`, "excerpt saves from edit mode");
+    await sleep(400);
+    verifyLayout(await desktop.ev(`Boolean(${body}.querySelector('blockquote code'))`), "saving an unchanged excerpt retains its formatting");
     checks += 2;
     await closeNote(desktop, false);
     const firstQuestion = await desktop.ev("document.querySelector('#qText').textContent");
@@ -379,6 +398,7 @@ async function main() {
     assert.ok(data.notes.some(note => note.id === published.id && note.blocks[0].value === "手机离线修改" &&
       note.blocks[1].value.startsWith("data:image/png;base64,") && note.pinned), "homepage backup includes the pin, image and text");
     assert.ok(data.notes.some(note => note.blocks[0]?.value === "只摘这句，再包含 SEEK_SET。"));
+    verifyLayout(data.notes.some(note => note.blocks[0]?.html?.includes("<code>SEEK_SET</code>")), "formatted excerpt survives sync and backup");
     checks += 2;
 
     await closeNote(phone, true);
@@ -398,7 +418,36 @@ async function main() {
     await openEntry(phone, "手机离线修改", true);
     await until(phone, `${body}.querySelector('img')?.complete && ${body}.textContent.includes('手机离线修改')`, "restored image and text reopen");
 
-    for (const width of [320, 430]) {
+    await checkMobileLayout(base, browsers);
+    // Chromium 曾在切完多个题库后迟迟不返回数据库打开事件。旧数据仍应可备份。
+    await desktop.ev("TikuSync.client.disable()");
+    await desktop.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: "IDBFactory.prototype.open = function(){ return {}; };"
+    });
+    await desktop.goto(base + "/");
+    const partial = await desktop.ev(`(async()=>{
+      localStorage.setItem("osquiz_history",JSON.stringify([{date:1,total:3,correct:2}]));
+      let blob;
+      URL.createObjectURL = value => { blob = value; return "blob:fixture"; };
+      HTMLAnchorElement.prototype.click = function(){};
+      await exportBackup();
+      return { data: JSON.parse(await blob.text()), warning: document.body.textContent.includes("本机笔记暂未读到") };
+    })()`);
+    assert.equal(JSON.parse(partial.data.items.osquiz_history)[0].correct, 2);
+    assert.ok(partial.warning, "partial backup explicitly reports the missing notes");
+    checks += 2;
+    for (const browser of browsers) assert.deepEqual(browser.errors, []);
+    assert.deepEqual(layoutFailures, []);
+    console.log("本题笔记专项通过 " + checks + " 项");
+  } finally {
+    for (const browser of browsers) browser.close();
+    site.close();
+    redis.close();
+  }
+}
+
+async function checkMobileLayout(base, browsers) {
+    for (const width of [320, 390, 430]) {
       const narrow = await open(width, 844, 1);
       browsers.push(narrow);
       await practice(narrow, base);
@@ -426,33 +475,82 @@ async function main() {
           document.activeElement.scrollHeight <= document.activeElement.clientHeight + 2;
       })()`), "editor fits a " + width + "px touch viewport");
       checks++;
+      await narrow.ev(`(() => {
+        const field = document.activeElement;
+        field.value = Array.from({length: 48}, (_, i) => '第 ' + (i+1) + ' 行').join(String.fromCharCode(10));
+        field.setSelectionRange(0, 0);
+        field.dispatchEvent(new Event('input'));
+        Object.defineProperties(visualViewport, {
+          height: {configurable:true,value:340}, offsetTop: {configurable:true,value:125}
+        });
+        visualViewport.dispatchEvent(new Event('resize'));
+      })()`);
+      async function keyboardPosition(index) {
+        await sleep(230);
+        return narrow.ev(`(() => {
+          const field = document.activeElement;
+          const note = document.querySelector('#questionNote');
+          const head = note.querySelector('.question-note-head').getBoundingClientRect();
+          const footer = note.querySelector('.question-note-footer').getBoundingClientRect();
+          const area = (${body}).getBoundingClientRect();
+          const row = parseFloat(getComputedStyle(field).lineHeight);
+          const caret = field.getBoundingClientRect().top + ${index} * row;
+          return {head:head.top, footer:footer.bottom, top:area.top, bottom:area.bottom, caret, row,
+            visible: head.top >= 124 && footer.bottom <= 466 && caret >= area.top-1 && caret+row <= area.bottom+1};
+        })()`);
+      }
+      const first = await keyboardPosition(0);
+      verifyLayout(first.visible, "keyboard offset and first caret line at " + width + "px: " + JSON.stringify(first));
+      await narrow.ev(`(() => {
+        const field = document.activeElement;
+        field.setSelectionRange(field.value.length, field.value.length);
+        field.dispatchEvent(new Event('keyup'));
+      })()`);
+      const last = await keyboardPosition(47);
+      verifyLayout(last.visible, "keyboard and last caret line at " + width + "px: " + JSON.stringify(last));
+      await narrow.ev("delete visualViewport.height; delete visualViewport.offsetTop; visualViewport.dispatchEvent(new Event('resize'))");
+      await until(narrow, `!document.querySelector('${sheet}').classList.contains('note-keyboard-open')`, "note refits when the keyboard closes");
+      await click(narrow, action, true);
+      await until(narrow, `${body}.querySelector('.question-note-editable-text')?.textContent.includes('第 48 行')`,
+        "all lines save from the mobile editor");
       await closeNote(narrow, true);
+      await click(narrow, "#tutorToggle", true);
+      await narrow.ev(`(() => {
+        const reply = document.createElement('div');
+        reply.className = 'tutor-row tutor-assistant';
+        reply.innerHTML = '<div class="tutor-answer"><p>略过：Linux/POSIX 标准文件描述符</p>' +
+          '<table><thead><tr><th>流</th><th>含义</th><th>文件描述符</th></tr></thead><tbody>' +
+          '<tr><td><code>stdin</code></td><td>标准输入</td><td style="text-align:right">0</td></tr>' +
+          '<tr><td><code>stdout</code></td><td>标准输出</td><td>1</td></tr>' +
+          '<tr><td><code>stderr</code></td><td>标准错误输出</td><td>2</td></tr></tbody></table>' +
+          '<p>所以 <code>stderr</code> 对应 <strong>文件描述符 2</strong>。略过</p></div>';
+        const log = document.querySelector('#tutorLog');
+        log.append(reply);
+        const [first, last] = reply.querySelectorAll('p');
+        const range = document.createRange();
+        range.setStart(first.firstChild, 3);
+        range.setEnd(last.lastChild, 1);
+        getSelection().removeAllRanges(); getSelection().addRange(range);
+      })()`);
+      await until(narrow, "!document.querySelector('.question-note-capture').hidden", "table selection offers capture");
+      await click(narrow, ".question-note-capture", true);
+      await until(narrow, "document.querySelector('.question-note-toast').classList.contains('visible')", "table capture saves");
+      await openNote(narrow, true);
+      await openEntry(narrow, "Linux/POSIX", true);
+      await until(narrow, `Boolean((${body}).querySelector('blockquote table'))`, "formatted table loads at " + width + "px");
+      const excerpt = await narrow.ev(`(() => {
+        const quote = (${body}).querySelector('blockquote');
+        const table = quote.querySelector('table');
+        return { rows: table.rows.length, code: table.rows[3]?.cells[0]?.querySelector('code')?.textContent,
+          fd: table.rows[3]?.cells[2]?.textContent, aligned: getComputedStyle(table.rows[1].cells[2]).textAlign.endsWith('right'),
+          emphasis: quote.querySelector('strong')?.textContent, cropped: !quote.textContent.includes('略过'),
+          contained: table.getBoundingClientRect().right <= quote.getBoundingClientRect().right + 1 };
+      })()`);
+      assert.deepEqual(excerpt, { rows: 4, code: 'stderr', fd: '2', aligned: true, emphasis: '文件描述符 2', cropped: true, contained: true },
+        "selected table, code, alignment and emphasis stay inside the " + width + "px note");
+      checks++;
       narrow.close();
     }
-    // Chromium 曾在切完多个题库后迟迟不返回数据库打开事件。旧数据仍应可备份。
-    await desktop.ev("TikuSync.client.disable()");
-    await desktop.send("Page.addScriptToEvaluateOnNewDocument", {
-      source: "IDBFactory.prototype.open = function(){ return {}; };"
-    });
-    await desktop.goto(base + "/");
-    const partial = await desktop.ev(`(async()=>{
-      localStorage.setItem("osquiz_history",JSON.stringify([{date:1,total:3,correct:2}]));
-      let blob;
-      URL.createObjectURL = value => { blob = value; return "blob:fixture"; };
-      HTMLAnchorElement.prototype.click = function(){};
-      await exportBackup();
-      return { data: JSON.parse(await blob.text()), warning: document.body.textContent.includes("本机笔记暂未读到") };
-    })()`);
-    assert.equal(JSON.parse(partial.data.items.osquiz_history)[0].correct, 2);
-    assert.ok(partial.warning, "partial backup explicitly reports the missing notes");
-    checks += 2;
-    for (const browser of browsers) assert.deepEqual(browser.errors, []);
-    console.log("本题笔记专项通过 " + checks + " 项");
-  } finally {
-    for (const browser of browsers) browser.close();
-    site.close();
-    redis.close();
-  }
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
