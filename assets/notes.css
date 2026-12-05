@@ -88,9 +88,8 @@ html:has(.question-note[open]) { overflow: hidden; overscroll-behavior: none; pa
   min-height: calc(var(--note-body-height) + 5rem);
 }
 .question-note-editable-text { cursor: text; }
-.question-note-block { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.question-note-block { min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .question-note-block + .question-note-block { margin-top: .8rem; }
-.question-note-block.quote { margin-inline: 0; padding: .55rem .75rem; border-radius: .5rem; background: #f4f7fd; }
 .question-note-block[data-editor-value] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

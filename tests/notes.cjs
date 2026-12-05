@@ -278,6 +278,16 @@ async function main() {
     await until(desktop, `${body}.querySelector('.question-note-row').textContent.includes('已置顶')`, "pinned note moves above newer notes");
     await openEntry(desktop, "只摘这句", false);
     await until(desktop, `${body}.querySelector('blockquote')?.textContent==='只摘这句，再包含 SEEK_SET。'`, "exact selected text saved");
+    function plainQuote() {
+      const style = getComputedStyle(document.querySelector(".question-note-block.quote"));
+      return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.paddingLeft === "0px" &&
+        style.marginLeft === "0px" && style.borderLeftWidth === "0px";
+    }
+    assert.ok(await desktop.ev(`(${plainQuote})()`), "AI excerpts use the same plain body style while reading");
+    await click(desktop, action);
+    assert.ok(await desktop.ev(`(${plainQuote})()`) && await desktop.ev("document.activeElement.tagName==='TEXTAREA'"),
+      "AI excerpts use the same plain body style while editing");
+    checks += 2;
     await closeNote(desktop, false);
     const firstQuestion = await desktop.ev("document.querySelector('#qText').textContent");
     await click(desktop, "#nextBtn");
