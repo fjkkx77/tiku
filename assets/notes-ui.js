@@ -67,7 +67,7 @@
     return container.innerHTML;
   }
 
-  function create({ trigger, log, beforeOpen, loadSanitizer }) {
+  function create({ trigger, log, beforeOpen, loadSanitizer, addCodeCopyButtons }) {
     const panel = document.createElement("dialog");
     panel.className = "question-note";
     panel.id = "questionNote";
@@ -89,6 +89,7 @@
           <button type="button" class="question-note-create" aria-label="新建笔记" title="新建笔记" hidden>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M9 15l1-4 8-8 3 3-8 8z"/></svg>
           </button>
+          <button type="button" class="question-note-save-new" hidden>新建笔记</button>
           <button type="button" class="question-note-delete" hidden>删除笔记</button>
           <input type="file" accept="image/*" multiple hidden>
         </footer>
@@ -121,17 +122,19 @@
     const scroller = panel.querySelector(".question-note-body");
     const body = scroller.firstElementChild;
     const sort = panel.querySelector(".question-note-sort");
+    const title = panel.querySelector("#questionNoteTitle");
     const caption = panel.querySelector(".question-note-caption");
     const status = panel.querySelector(".question-note-status");
     const add = panel.querySelector(".question-note-add");
     const removeNote = panel.querySelector(".question-note-delete");
     const createNote = panel.querySelector(".question-note-create");
+    const saveNew = panel.querySelector(".question-note-save-new");
     const file = panel.querySelector('input[type="file"]');
     const picture = zoom.querySelector("img");
     const zoomer = window.SGZoom?.mount(zoom);
     let imageMenu;
     let current, opened, ctx, record, selected, toastTimer, closeTimer, touchPoint;
-    let activeId, rows = [], listScroll = 0, reloadVersion = 0;
+    let activeId, pendingExcerpt, rows = [], listScroll = 0, reloadVersion = 0;
     let finishConfirm;
     confirm.querySelector(".confirm-cancel").onclick = () => finishConfirm?.(false);
     confirm.querySelector(".confirm-ok").onclick = () => finishConfirm?.(true);
@@ -297,6 +300,7 @@
           excerpt.className = "tutor-answer";
           excerpt.append(fragment);
           item.replaceChildren(excerpt);
+          if (excerpt.querySelector("pre > code")) addCodeCopyButtons(excerpt);
         });
       }
       item.dataset.type = block.type;
@@ -309,7 +313,7 @@
         if (!editable && block.type !== "image") {
           item.classList.add("question-note-editable-text");
           const editAt = event => {
-            if (block.html && event.target.closest("a, table, pre, math")) return;
+            if (block.html && event.target.closest("a, table, pre, math, .tutor-code-frame")) return;
             const selection = getSelection();
             if (selection && !selection.isCollapsed && item.contains(selection.anchorNode)) return;
             const point = document.caretPositionFromPoint?.(event.clientX, event.clientY);
@@ -402,12 +406,13 @@
       editing = false;
       panel.classList.add("note-list-view");
       close.textContent = "×";
-      close.setAttribute("aria-label", "关闭本题笔记");
+      close.setAttribute("aria-label", pendingExcerpt ? "取消添加摘录" : "关闭本题笔记");
       action.hidden = true;
       sort.hidden = false;
       sort.disabled = !ctx || busy;
-      action.disabled = createNote.disabled = !ctx || busy;
-      createNote.hidden = false;
+      action.disabled = createNote.disabled = saveNew.disabled = !ctx || busy;
+      createNote.hidden = Boolean(pendingExcerpt);
+      saveNew.hidden = !pendingExcerpt;
       add.hidden = removeNote.hidden = true;
       status.textContent = ctx && rows.some(row => row.pending) && ctx.code ? "有笔记等待同步" : "";
       body.replaceChildren();
@@ -440,8 +445,10 @@
           button.append(thumb);
         }
         button.dataset.noteId = note.id;
+        button.disabled = Boolean(pendingExcerpt && note.conflict);
         button.onclick = () => {
           if (Date.now() < suppressRowClick || busy) return;
+          if (pendingExcerpt) { commitExcerpt(note); return; }
           if (openActions) { closeActions(); return; }
           listScroll = scroller.scrollTop;
           activeId = note.id;
@@ -452,12 +459,12 @@
         };
         button.oncontextmenu = event => {
           event.preventDefault();
-          if (!busy) rowActions(item, note, "menu").querySelector("button:not(:disabled)")?.focus();
+          if (!busy && !pendingExcerpt) rowActions(item, note, "menu").querySelector("button:not(:disabled)")?.focus();
         };
         button.onkeydown = event => {
           if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
             event.preventDefault();
-            if (!busy) rowActions(item, note, "menu").querySelector("button:not(:disabled)")?.focus();
+            if (!busy && !pendingExcerpt) rowActions(item, note, "menu").querySelector("button:not(:disabled)")?.focus();
           }
         };
         item.note = note;
@@ -473,7 +480,7 @@
         body.append(empty);
       }
       scroller.scrollTop = listScroll;
-      if (focusId) (focusTarget || createNote).focus({ preventScroll: true });
+      if (focusId) (focusTarget || (pendingExcerpt ? saveNew : createNote)).focus({ preventScroll: true });
     }
 
     function showRead(note = record) {
@@ -674,6 +681,7 @@
       saveBlocks(blocks, editBase);
     };
     createNote.onclick = () => action.click();
+    saveNew.onclick = () => commitExcerpt();
     removeNote.onclick = async () => {
       const note = record;
       const owner = opened;
@@ -720,7 +728,7 @@
     panel.addEventListener("focusout", scheduleKeyboardFit);
     body.addEventListener("touchstart", event => {
       swipe = null;
-      if (busy || activeId || event.touches.length !== 1) return;
+      if (busy || pendingExcerpt || activeId || event.touches.length !== 1) return;
       const item = event.target.closest(".question-note-list li");
       if (!item) { closeActions(); return; }
       const { clientX: x, clientY: y } = event.touches[0];
@@ -794,6 +802,7 @@
       closeActions();
       closeImageMenu();
       editing = false;
+      pendingExcerpt = null;
       opened = null;
       panel.classList.remove("visible");
       clearTimeout(closeTimer);
@@ -857,6 +866,7 @@
           note.conflict?.op === rows[index].conflict?.op);
         rows = nextRows;
         if (editing || busy) return;
+        const firstLoad = !ctx;
         ctx = owner;
         if (activeId) {
           const next = rows.find(note => note.id === activeId);
@@ -867,6 +877,7 @@
           if ((openActions || swipe) && sameRows) return;
           listScroll = scroller.scrollTop;
           showList(document.activeElement?.dataset.noteId);
+          if (firstLoad && pendingExcerpt && document.activeElement === close) saveNew.focus({ preventScroll: true });
         }
       }
       await refresh();
@@ -879,14 +890,16 @@
       }
     }
 
-    trigger.onclick = () => {
-      if (!current) return;
+    function openNotes(excerpt) {
+      if (!current || busy) return;
       beforeOpen();
       clearTimeout(closeTimer);
       opened = current;
+      pendingExcerpt = excerpt;
       caret = record = ctx = activeId = null;
       rows = [];
       listScroll = 0;
+      title.textContent = excerpt ? "添加到笔记" : "本题笔记";
       caption.textContent = current.caption;
       showList();
       status.textContent = "正在读取…";
@@ -896,7 +909,8 @@
       }
       requestAnimationFrame(() => { if (opened) panel.classList.add("visible"); });
       reloadOpen().catch(() => { status.textContent = "无法读取笔记存储，请稍后再试。"; });
-    };
+    }
+    trigger.onclick = () => openNotes();
 
     function captureSelection() {
       if (heldPointer || capture.matches(":focus")) return;
@@ -960,38 +974,61 @@
       heldPointer = null;
       // WebKit 在文本选区仍高亮时只派发触摸松手，未必还会发 click。
       if (event.pointerType !== "mouse" && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 12 &&
-          capture.contains(document.elementFromPoint(event.clientX, event.clientY))) saveSelection();
+          capture.contains(document.elementFromPoint(event.clientX, event.clientY))) chooseExcerptDestination();
       scheduleCapture();
     });
     window.addEventListener("pointercancel", event => {
       if (heldPointer?.id === event.pointerId) { heldPointer = null; scheduleCapture(); }
     });
     capture.addEventListener("blur", scheduleCapture);
-    async function saveSelection() {
+    function chooseExcerptDestination() {
       const choice = selected;
-      if (!choice || choice.target !== current) return;
+      if (!choice || choice.target !== current || panel.open) return;
       const html = cloneExcerpt(choice.range, choice.answer);
-      beforeOpen();
       clearCapture();
       getSelection()?.removeAllRanges();
       if (choice.text.length > store.limits.characters) { notify("选中的文字太长，请分段添加。"); return; }
+      openNotes({ text: choice.text, html });
+    }
+    capture.onclick = chooseExcerptDestination;
+
+    async function commitExcerpt(note) {
+      const excerpt = pendingExcerpt;
+      const owner = opened;
+      const scope = ctx;
+      if (!excerpt || !owner || !scope || busy) return;
+      const id = note?.id || entryId(owner.id);
+      listScroll = scroller.scrollTop;
+      busy = saveNew.disabled = true;
+      status.textContent = "正在保存…";
+      let message;
       try {
-        const block = { type: "quote", value: choice.text };
-        const [fragment, c] = await Promise.all([sanitizeExcerpt(html), store.context()]);
+        const block = { type: "quote", value: excerpt.text };
+        const fragment = await sanitizeExcerpt(excerpt.html);
         if (fragment?.firstElementChild) {
           const container = document.createElement("div");
           container.append(fragment);
-          if (container.innerHTML.length > store.limits.excerptMarkup) {
-            notify("选中的内容排版较多，请分段添加。");
-            return;
-          }
-          block.html = container.innerHTML;
+          const html = container.innerHTML;
+          if (html.length > store.limits.excerptMarkup) throw new Error("选中的内容排版较多，请分段添加。");
+          block.html = html;
         }
-        await store.save(c, entryId(choice.target.id), () => [block]);
-        notify("已存为一条本题笔记");
-      } catch (error) { notify(error.message || "没有添加成功，请再试一次。"); }
+        if (pendingExcerpt !== excerpt) return;
+        await store.save(scope, id, (blocks, latest) => {
+          if (note && !blocks.length) throw new Error("这条笔记已删除，请选择其他笔记。");
+          if (latest?.conflict) throw new Error("这条笔记有同步冲突，请选择其他笔记。");
+          return [...blocks, block];
+        });
+      } catch (error) { message = error.message || "没有添加成功，请再试一次。"; }
+      finally { busy = saveNew.disabled = false; }
+      if (pendingExcerpt !== excerpt) return;
+      if (message) {
+        await reloadOpen(owner, false).catch(() => {});
+        if (pendingExcerpt === excerpt) status.textContent = message;
+        return;
+      }
+      hide();
+      notify(note ? "已追加到所选笔记" : "已存为一条本题笔记");
     }
-    capture.onclick = saveSelection;
 
     window.addEventListener("tiku-note-changed", event => {
       const questionId = event.detail.id.split("~")[0];

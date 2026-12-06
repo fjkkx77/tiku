@@ -393,6 +393,10 @@ const questionNoteIds = new Map();
 }
 const questionNotes = window.TikuNoteUI?.create({
   loadSanitizer: () => loadQuizAsset("purify").then(() => window.DOMPurify),
+  addCodeCopyButtons: async excerpt => {
+    await loadQuizAsset("tutor-render");
+    window.TikuTutorRender?.addCodeCopyButtons?.(excerpt);
+  },
   trigger: $("questionNoteEntry"), log: $("tutorLog"),
   beforeOpen: () => { clearAutoAdvance(); keepDraft(); }
 });

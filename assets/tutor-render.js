@@ -89,13 +89,16 @@
     };
   }
 
+  function addCodeCopyButtons(root){
+    for(const code of root.querySelectorAll("pre > code")) attachCopy(code);
+  }
+
   function answer(el, text, final){
     el.classList.remove("tutor-plain");
     try {
       el.innerHTML = DOMPurify.sanitize(parser().parse(text),{USE_PROFILES:{html:true,mathMl:true}});
     } catch { el.textContent = text; el.classList.add("tutor-plain"); }
-    if(!final) return;
-    for(const code of el.querySelectorAll("pre > code")) attachCopy(code);
+    if(final) addCodeCopyButtons(el);
   }
 
   function sourceUrl(input){
@@ -191,5 +194,5 @@
     return root;
   }
 
-  window.TikuTutorRender = {answer,sources};
+  window.TikuTutorRender = {answer,sources,addCodeCopyButtons};
 })();

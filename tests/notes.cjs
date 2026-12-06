@@ -89,6 +89,7 @@ async function click(browser, selector, touch = false) {
 const sheet = "#questionNote";
 const action = sheet + " .question-note-action";
 const create = sheet + " .question-note-create";
+const saveNew = sheet + " .question-note-save-new";
 const close = sheet + " .question-note-close";
 const body = "document.querySelector('#questionNote .question-note-body')";
 const rendered = `document.querySelector('#questionNote.visible') && !document.querySelector('${action}').disabled`;
@@ -130,6 +131,130 @@ function savedCloud() {
   return [...notes.values()].flatMap(group => [...group.entries()].map(([id, value]) => ({ id, ...JSON.parse(value) })));
 }
 
+async function openExcerptPicker(browser, touch) {
+  await until(browser, "!document.querySelector('.question-note-capture').hidden", "selection offers capture");
+  await click(browser, ".question-note-capture", touch);
+  await until(browser, `document.querySelector('${sheet}.visible #questionNoteTitle')?.textContent === '添加到笔记' &&
+    document.querySelector('${saveNew}:not(:disabled)')?.getBoundingClientRect().height >= 44`, "excerpt offers a choice of destination");
+}
+
+async function saveExcerptAsNew(browser, touch) {
+  await openExcerptPicker(browser, touch);
+  await click(browser, saveNew, touch);
+  await until(browser, "!document.querySelector('#questionNote').open && document.querySelector('.question-note-toast').textContent === '已存为一条本题笔记'", "capture creates a new note");
+}
+
+async function checkCodeCopy(base, browsers) {
+  const codeBlocks = ["  -rwxr-xr--\n    第二行\n", "echo " + "a".repeat(150) + "\n"];
+  const buttons = sheet + " .tutor-code-frame > .tutor-copy";
+  for (const width of [1280, 320, 390, 430]) {
+    const touch = width < 900;
+    const browser = await open(width, 850, 1);
+    browsers.push(browser);
+    await browser.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
+    await practice(browser, base);
+    if (!touch) await browser.ev("TikuSync.client.enable('test-excerpt-destination')");
+    await openNote(browser, touch);
+    await click(browser, create, touch);
+    await browser.ev(`${body}.querySelector('textarea').value = '原有笔记'`);
+    await click(browser, action, touch);
+    await until(browser, `${body}.querySelector('.question-note-editable-text')?.textContent === '原有笔记'`, "original note saves");
+    await closeNote(browser, touch);
+    const originalId = await browser.ev(`(async () => {
+      const scope = await TikuNotes.context();
+      const { notes } = await TikuNotes.exportNotes();
+      const id = notes.find(note => note.blocks[0]?.value === '原有笔记').id;
+      const otherId = id.split('~')[0] + '~' + 'e'.repeat(32);
+      await TikuNotes.save(scope, otherId, () => [{
+        type: 'text', value: ('已达上限' + String.fromCharCode(10)).padEnd(TikuNotes.limits.characters, '字')
+      }]);
+      return id;
+    })()`);
+    await click(browser, "#tutorToggle", touch);
+    await browser.ev(`(() => {
+      const log = document.querySelector('#tutorLog');
+      const answer = document.createElement('div');
+      answer.className = 'tutor-answer';
+      answer.innerHTML = '<p>代码复制测试 <code>行内示例</code></p>' +
+        '<div class="tutor-code-frame"><pre><code></code></pre><button>原回答按钮</button></div>' +
+        '<pre><code></code></pre><p><strong>结束</strong></p>';
+      [...answer.querySelectorAll('pre > code')].forEach((code, i) => {
+        code.textContent = ${JSON.stringify(codeBlocks)}[i];
+      });
+      log.append(answer);
+    })()`);
+    async function selectExcerpt() {
+      await browser.ev(`(() => {
+        const range = document.createRange();
+        range.selectNodeContents(document.querySelector('#tutorLog > .tutor-answer'));
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      })()`);
+      await openExcerptPicker(browser, touch);
+    }
+    await selectExcerpt();
+    if (!touch) {
+      await closeNote(browser, touch);
+      assert.deepEqual(await browser.ev(`(async () => {
+        const { notes } = await TikuNotes.exportNotes();
+        return notes.map(note => note.blocks.length);
+      })()`), [1, 1], "cancel leaves both notes alone");
+      await selectExcerpt();
+      await openEntry(browser, "已达上限", touch);
+      await until(browser, "document.querySelector('.question-note-status').textContent.includes('1.6 万字')", "a rejected append keeps the picker open");
+    }
+    await openEntry(browser, "原有笔记", touch);
+    await until(browser, "!document.querySelector('#questionNote').open && document.querySelector('.question-note-toast').textContent === '已追加到所选笔记'", "capture appends and returns to the AI answer");
+    const saved = await browser.ev(`(async () => {
+      const { notes } = await TikuNotes.exportNotes();
+      return { count: notes.length, blocks: notes.find(note => note.id === ${JSON.stringify(originalId)}).blocks };
+    })()`);
+    assert.equal(saved.count, 2, "append creates no extra note");
+    assert.deepEqual(saved.blocks.map(block => block.type), ["text", "quote"]);
+    assert.equal(saved.blocks[0].value, "原有笔记");
+    assert.ok(saved.blocks[1].html.includes("<pre>") && !saved.blocks[1].html.includes("<button"));
+    if (!touch) {
+      for (let attempt = 0; attempt < 40 && !savedCloud().some(row => row.id === originalId && row.blocks.length === 2); attempt++) await sleep(100);
+      assert.deepEqual(savedCloud().find(row => row.id === originalId)?.blocks, saved.blocks, "the existing note syncs with the appended format");
+    }
+    checks += 4;
+    await practice(browser, base);
+    await openNote(browser, touch);
+    await openEntry(browser, "原有笔记", touch);
+    await until(browser, `${body}.querySelectorAll('pre > code').length === 2`, "saved code blocks render");
+    await until(browser, `document.querySelectorAll('${buttons}').length === 2`, "one copy button per saved code block at " + width + "px");
+    assert.ok(await browser.ev(`(() => {
+      const box = ${body};
+      const frames = [...box.querySelectorAll('.tutor-code-frame')];
+      return frames.length === 2 && box.scrollWidth <= box.clientWidth + 1 &&
+        !!box.querySelector('p > code') && !!box.querySelector('strong') && frames.every(frame => {
+          const area = frame.getBoundingClientRect();
+          const code = frame.querySelector('pre').getBoundingClientRect();
+          const button = frame.querySelector('button').getBoundingClientRect();
+          return button.width >= 44 && button.height >= 44 && code.right <= button.left + 1 &&
+            button.right <= area.right && button.top <= area.top + 2;
+        });
+    })()`), "copy controls and long code fit the note at " + width + "px");
+    await browser.ev(`Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: async text => { if (window.copyDenied) throw new Error('denied'); (window.copied ??= []).push(text); }
+    })`);
+    if (!touch) {
+      await browser.ev("window.copyDenied = true");
+      await click(browser, buttons);
+      await until(browser, `document.querySelector('${buttons}').dataset.copyState === 'error'`, "copy failure is reported");
+      await browser.ev("window.copyDenied = false");
+    }
+    await click(browser, buttons, touch);
+    await click(browser, sheet + " .tutor-code-frame:nth-last-child(2) > .tutor-copy", touch);
+    assert.deepEqual(await browser.ev("window.copied"), codeBlocks, "each button copies only its exact code");
+    assert.ok(await browser.ev(`!document.querySelector('${sheet} textarea') &&
+      document.querySelectorAll('${buttons}[data-copy-state="done"]').length === 2`), "copy stays in the reading view and reports success");
+    checks += 3;
+    assert.deepEqual(browser.errors, []);
+    browser.close();
+  }
+}
+
 async function main() {
   const browsers = [];
   try {
@@ -141,6 +266,11 @@ async function main() {
       assert.deepEqual(layoutFailures, []);
       for (const browser of browsers) assert.deepEqual(browser.errors, []);
       console.log("本题笔记手机布局专项通过 " + checks + " 项");
+      return;
+    }
+    await checkCodeCopy(base, browsers);
+    if (process.argv.includes("--copy")) {
+      console.log("本题笔记代码复制专项通过 " + checks + " 项");
       return;
     }
     const desktop = await open(1280, 850, 1);
@@ -252,9 +382,7 @@ async function main() {
       range.selectNodeContents(paragraph);
       getSelection().removeAllRanges(); getSelection().addRange(range);
     })()`);
-    await until(desktop, "!document.querySelector('.question-note-capture').hidden", "selection offers capture");
-    await click(desktop, ".question-note-capture");
-    await until(desktop, "document.querySelector('.question-note-toast').textContent==='已存为一条本题笔记'", "capture writes");
+    await saveExcerptAsNew(desktop, false);
     assert.ok(await desktop.ev("document.querySelector('#tutorToggle').getAttribute('aria-expanded')==='true'"), "capture leaves AI open");
     await openNote(desktop, false);
     await until(desktop, `${body}.querySelectorAll('.question-note-list button').length===2 &&
@@ -532,9 +660,7 @@ async function checkMobileLayout(base, browsers) {
         range.setEnd(last.lastChild, 1);
         getSelection().removeAllRanges(); getSelection().addRange(range);
       })()`);
-      await until(narrow, "!document.querySelector('.question-note-capture').hidden", "table selection offers capture");
-      await click(narrow, ".question-note-capture", true);
-      await until(narrow, "document.querySelector('.question-note-toast').classList.contains('visible')", "table capture saves");
+      await saveExcerptAsNew(narrow, true);
       await openNote(narrow, true);
       await openEntry(narrow, "Linux/POSIX", true);
       await until(narrow, `Boolean((${body}).querySelector('blockquote table'))`, "formatted table loads at " + width + "px");

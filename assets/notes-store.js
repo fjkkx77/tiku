@@ -181,7 +181,7 @@
       if (newer && (before?.pending || pinned !== undefined)) {
         throw new Error("同一浏览器的另一个页面刚保存了这条笔记，当前草稿仍在。");
       }
-      const blocks = edit(before?.blocks || []);
+      const blocks = edit(before?.blocks || [], before);
       if (!validBlocks(blocks)) throw new Error("一条笔记最多放 8 张图片、1.6 万字。请删减一些内容后再保存。");
       return {
         version: before?.version || 0, blocks, pinned: Boolean(blocks.length && (pinned ?? before?.pinned)),
