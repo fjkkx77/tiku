@@ -50,6 +50,12 @@ const redis = http.createServer(async (req, res) => {
 
 const site = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
+  if (url.pathname === "/api/tutor") {
+    await bodyOf(req);
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: "模拟回答" }, finish_reason: "stop" }] }) + "\n\ndata: [DONE]\n\n");
+    return;
+  }
   if (["/api/sync", "/api/notes"].includes(url.pathname)) {
     req.query = Object.fromEntries(url.searchParams);
     req.body = await bodyOf(req);
@@ -255,12 +261,120 @@ async function checkCodeCopy(base, browsers) {
   }
 }
 
+
+async function checkPromptCapture(browser, base, touch) {
+  await practice(browser, base);
+  await click(browser, "#tutorToggle", touch);
+  const chosen = "如何判断<偏移>的方向？\n第二行";
+  const prompt = "略过前缀\n" + chosen + "\n略过后缀";
+  await browser.ev(`(() => {
+    document.querySelector("#tutorAsk").value = ${JSON.stringify(prompt)};
+  })()`);
+  await click(browser, "#tutorSend", touch);
+  await until(browser, 'document.querySelector(".tutor-answer p")?.textContent === "模拟回答" && !document.querySelector("#tutorSend").hidden', "mock conversation received");
+  const selectPrompt = crossMessage => browser.ev(`(() => {
+    const prompt = document.querySelector(".tutor-user > .tutor-prompt");
+    prompt.scrollIntoView({ block: "center", behavior: "instant" });
+    const node = prompt.firstChild;
+    const range = document.createRange();
+    const start = node.textContent.indexOf(${JSON.stringify(chosen)});
+    range.setStart(node, start);
+    if (${crossMessage}) range.setEnd(document.querySelector(".tutor-answer p").firstChild, 2);
+    else range.setEnd(node, start + ${chosen.length});
+    const selection = getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+  })()`);
+  await selectPrompt(false);
+  await saveExcerptAsNew(browser, touch);
+  const count = await browser.ev("(async () => (await TikuNotes.exportNotes()).notes.length)()");
+  await selectPrompt(true);
+  await browser.ev("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  assert.ok(await browser.ev('document.querySelector(".question-note-capture").hidden'), "selection across messages has no capture button");
+  await selectPrompt(false);
+  await openExcerptPicker(browser, touch);
+  await openEntry(browser, "如何判断", touch);
+  await until(browser, "!document.querySelector('#questionNote').open", "prompt added to existing note");
+  assert.deepEqual(await browser.ev(`(async () => {
+    const notes = (await TikuNotes.exportNotes()).notes;
+    return { count: notes.length, blocks: notes.find(note => note.blocks[0].value === ${JSON.stringify(chosen)}).blocks };
+  })()`), { count, blocks: [{ type: "quote", value: chosen }, { type: "quote", value: chosen }] }, "only the selected prompt text is saved, with literal punctuation and line breaks");
+  checks += 2;
+}
+
+async function checkExcerptEditing(browser, base, touch) {
+  await practice(browser, base);
+  await click(browser, "#tutorToggle", touch);
+  await browser.ev(`(() => {
+    const answer = document.createElement("div");
+    answer.className = "tutor-answer";
+    answer.innerHTML = '<p><strong>保留原来的重点</strong></p><pre><code>lseek(fd, 20, SEEK_SET)</code></pre>' +
+      '<table><tbody><tr><td>基准点</td><td>文件头</td></tr></tbody></table>';
+    document.querySelector("#tutorLog").append(answer);
+    answer.scrollIntoView({ block: "start", behavior: "instant" });
+    const range = document.createRange();
+    range.selectNodeContents(answer);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+  })()`);
+  await saveExcerptAsNew(browser, touch);
+  const before = await browser.ev("(async () => (await TikuNotes.exportNotes()).notes[0])()");
+  assert.ok(before.blocks[0].html?.includes("<table>") && before.blocks[0].html?.includes("<pre>"), "fixture begins as a rich excerpt");
+  await openNote(browser, touch);
+  await openEntry(browser, "保留原来的重点", touch);
+  await click(browser, action, touch);
+  await browser.ev(`(() => {
+    const input = document.querySelector("#questionNote textarea");
+    input.value = ${JSON.stringify("我的提问\n\n")} + input.value + ${JSON.stringify("\n\n我的补充")};
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await click(browser, action, touch);
+  await until(browser, "!document.querySelector('#questionNote textarea')", "surrounding text is saved");
+  const saved = await browser.ev("(async () => (await TikuNotes.exportNotes()).notes[0])()");
+  assert.equal(saved.id, before.id);
+  assert.deepEqual(saved.blocks.map(({ type, value }) => ({ type, value: value.trim() })), [
+    { type: "text", value: "我的提问" },
+    { type: "quote", value: before.blocks[0].value.trim() },
+    { type: "text", value: "我的补充" }
+  ], "typing above and below does not flatten the excerpt");
+  assert.deepEqual(saved.blocks[1], before.blocks[0], "original formatted block stays byte-for-byte intact");
+  await practice(browser, base);
+  await openNote(browser, touch);
+  await openEntry(browser, "我的提问", touch);
+  await until(browser, `${body}.querySelector("blockquote table") && ${body}.querySelector("blockquote strong") &&
+    ${body}.querySelector("blockquote .tutor-copy")`, "reopened note displays its table, emphasis, and code copy control");
+  checks += 4;
+}
+
+async function checkExcerptChanges(base, browsers) {
+  const only = process.argv.find(arg => ["--prompt-only", "--edit-only"].includes(arg));
+  const cases = only === "--prompt-only" ? [checkPromptCapture] :
+    only === "--edit-only" ? [checkExcerptEditing] : [checkExcerptEditing, checkPromptCapture];
+  for (const width of only ? [1280] : [1280, 320, 390, 430]) {
+    for (const run of cases) {
+      const touch = width < 900;
+      const browser = await open(width, 850, 1);
+      browsers.push(browser);
+      try {
+        await browser.send("Emulation.setTouchEmulationEnabled", { enabled: touch });
+        await run(browser, base, touch);
+        assert.deepEqual(browser.errors, []);
+      } finally { browser.close(); }
+    }
+  }
+}
+
 async function main() {
   const browsers = [];
   try {
     process.env.KV_REST_API_URL = await listen(redis);
     process.env.KV_REST_API_TOKEN = "fixture";
     const base = await listen(site);
+    if (process.argv.some(arg => ["--excerpt-changes", "--prompt-only", "--edit-only"].includes(arg))) {
+      await checkExcerptChanges(base, browsers);
+      console.log("本题笔记摘录专项通过 " + checks + " 项");
+      return;
+    }
     if (process.argv.includes("--layout")) {
       await checkMobileLayout(base, browsers);
       assert.deepEqual(layoutFailures, []);
@@ -273,6 +387,7 @@ async function main() {
       console.log("本题笔记代码复制专项通过 " + checks + " 项");
       return;
     }
+    await checkExcerptChanges(base, browsers);
     const desktop = await open(1280, 850, 1);
     browsers.push(desktop);
     await desktop.send("Emulation.setTouchEmulationEnabled", { enabled: false });

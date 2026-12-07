@@ -588,12 +588,24 @@
       return targetItem;
     }
 
+    function textBlocks(type, value, quote) {
+      if (!quote) return [{ type, value }];
+      const original = quote.value.replace(/\r\n?/g, "\n");
+      const start = value.indexOf(original);
+      if (start === -1) return [{ type, value }];
+      // Store surrounding writing separately so the unchanged excerpt keeps its markup.
+      return [
+        { type: "text", value: value.slice(0, start).replace(/\n$/, "") },
+        quote,
+        { type: "text", value: value.slice(start + original.length).replace(/^\n/, "") }
+      ].filter(block => block.value.trim());
+    }
+
     function gather() {
-      return [...body.children].map(item => {
+      return [...body.children].flatMap(item => {
         const type = item.dataset.type;
-        const value = type === "image" ? item.querySelector("img").src : item.querySelector("textarea").value;
-        const quote = originalQuotes.get(item);
-        return quote?.value === value ? quote : { type, value };
+        if (type === "image") return [{ type, value: item.querySelector("img").src }];
+        return textBlocks(type, item.querySelector("textarea").value, originalQuotes.get(item));
       }).filter(block => block.value.trim());
     }
 
@@ -618,12 +630,12 @@
         if (location && at.input.value === at.value) {
           const previous = at.value;
           const after = previous.slice(at.end);
-          const quote = originalQuotes.get(location);
-          const end = makeBlock(quote?.value === after ? quote : { type: location.dataset.type, value: after }, true);
+          const end = textBlocks(location.dataset.type, after, originalQuotes.get(location)).map(block => makeBlock(block, true));
+          if (!end.length) end.push(makeBlock({ type: "text", value: "" }, true));
           at.input.value = previous.slice(0, at.start);
           measureInput(at.input);
-          location.after(...pictures, end);
-          const next = end.querySelector("textarea");
+          location.after(...pictures, ...end);
+          const next = end[0].querySelector("textarea");
           caret = { input: next, start: 0, end: 0, value: next.value };
         } else {
           body.append(...pictures, makeBlock({ type: "text", value: "" }, true));
@@ -920,9 +932,10 @@
         return;
       }
       const range = selection.getRangeAt(0);
-      const answerOf = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)?.closest(".tutor-answer");
-      const answer = answerOf(range.startContainer);
-      if (!answer || answer !== answerOf(range.endContainer) || !log.contains(answer)) { clearCapture(); return; }
+      const messageOf = node => (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement)
+        ?.closest(".tutor-answer, .tutor-user > .tutor-prompt");
+      const message = messageOf(range.startContainer);
+      if (!message || message !== messageOf(range.endContainer) || !log.contains(message)) { clearCapture(); return; }
       const text = selection.toString().trim();
       const clip = log.getBoundingClientRect();
       const vv = window.visualViewport;
@@ -934,7 +947,7 @@
         rect.bottom > Math.max(clip.top, topEdge) && rect.top < Math.min(clip.bottom, bottomEdge));
       if (!text || !ends.length) { clearCapture(); return; }
       const end = ends.at(-1);
-      selected = { target: current, text, range: range.cloneRange(), answer };
+      selected = { target: current, text, range: range.cloneRange(), message };
       capture.hidden = false;
       const width = capture.offsetWidth;
       const height = capture.offsetHeight;
@@ -983,8 +996,8 @@
     capture.addEventListener("blur", scheduleCapture);
     function chooseExcerptDestination() {
       const choice = selected;
-      if (!choice || choice.target !== current || panel.open) return;
-      const html = cloneExcerpt(choice.range, choice.answer);
+      if (!choice || choice.target !== current || panel.open || !log.contains(choice.message)) return;
+      const html = choice.message.matches(".tutor-answer") ? cloneExcerpt(choice.range, choice.message) : "";
       clearCapture();
       getSelection()?.removeAllRanges();
       if (choice.text.length > store.limits.characters) { notify("选中的文字太长，请分段添加。"); return; }
@@ -1004,7 +1017,7 @@
       let message;
       try {
         const block = { type: "quote", value: excerpt.text };
-        const fragment = await sanitizeExcerpt(excerpt.html);
+        const fragment = excerpt.html && await sanitizeExcerpt(excerpt.html);
         if (fragment?.firstElementChild) {
           const container = document.createElement("div");
           container.append(fragment);
