@@ -650,6 +650,8 @@ function serve() {
     await require('./history.cjs').runHistory(BASE, ok);
     console.log('2f. 全站标记、助教切题和练习详情检查完成');
 
+    await require('./side-nav.cjs').runSideNav(c, BASE, ok);
+    await require('./result-review.cjs').runResultReview(c, BASE, ok);
     /* ---------- 3. 手势 + 4. 版面 ---------- */
     c.close();
     // TIKU_QUICK=1 只跑前两组（改逻辑时来回试用）；提交前要不带它完整跑一遍

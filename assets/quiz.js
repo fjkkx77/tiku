@@ -86,6 +86,10 @@ document.body.insertAdjacentHTML("afterbegin", `
     <button class="btn secondary" type="button" id="historyBackBtn">‹ 返回记录</button>
     <span>练习详情</span>
   </div>
+  <div id="resultListToolbar" class="history-toolbar" hidden>
+    <button class="btn secondary" type="button" id="resultListTopBackBtn">‹ 返回结果</button>
+    <h2 id="resultListTitle" tabindex="-1"></h2>
+  </div>
   </div>
   <main>
 
@@ -197,6 +201,12 @@ document.body.insertAdjacentHTML("afterbegin", `
       </div>
       <div class="key-hint">键盘：A–D 或 1–4 选选项 · 回车 提交 / 下一题 · ← → 切题</div>
       </div>
+      <div class="quiz-gutter quiz-gutter-left">
+        <button type="button" id="sidePrevBtn" tabindex="-1" aria-label="上一题" disabled><span>← 上一题</span></button>
+      </div>
+      <div class="quiz-gutter quiz-gutter-right">
+        <button type="button" id="sideNextBtn" tabindex="-1" aria-label="下一题" disabled><span>下一题 →</span></button>
+      </div>
     </section>
 
     <!-- 题目总览（右侧抽屉） -->
@@ -223,12 +233,12 @@ document.body.insertAdjacentHTML("afterbegin", `
         <div style="text-align:center;font-size:16px;font-weight:bold;">本次练习结果</div>
         <div class="stat-grid">
           <div><b id="resTotal">0</b><span>总题数</span></div>
-          <div><b id="resAnswered">0</b><span>已答</span></div>
-          <div><b id="resUnanswered">0</b><span>未答</span></div>
+          <button type="button" class="stat-click" data-result-filter="answered"><b id="resAnswered">0</b><span>已答（查看）</span></button>
+          <button type="button" class="stat-click" data-result-filter="unanswered"><b id="resUnanswered">0</b><span>未答（查看）</span></button>
         </div>
         <div class="stat-grid cols2">
-          <div class="stat-click" id="resCorrectBox"><b id="resCorrect" style="color:var(--green)">0</b><span>答对（点击查看）</span></div>
-          <div class="stat-click" id="resWrongBox"><b id="resWrong" style="color:var(--red)">0</b><span>答错（点击查看）</span></div>
+          <button type="button" class="stat-click" id="resCorrectBox" data-result-filter="correct"><b id="resCorrect" style="color:var(--green)">0</b><span>答对（点击查看）</span></button>
+          <button type="button" class="stat-click" id="resWrongBox" data-result-filter="wrong"><b id="resWrong" style="color:var(--red)">0</b><span>答错（点击查看）</span></button>
         </div>
         <div class="stat-grid cols2 stat-highlight">
           <div><b id="resRate">0%</b><span>正确率</span></div>
@@ -247,10 +257,9 @@ document.body.insertAdjacentHTML("afterbegin", `
       </div>
     </section>
 
-    <!-- 答对/答错题目明细 -->
-    <section class="screen" id="screen-resultlist">
+    <!-- 本轮题目明细 -->
+    <section class="screen" id="screen-resultlist" aria-labelledby="resultListTitle">
       <div class="card">
-        <div style="font-size:16px;font-weight:bold;margin-bottom:10px;" id="resultListTitle"></div>
         <div id="resultListBody"></div>
       </div>
       <div class="btn-row">
@@ -821,6 +830,7 @@ function showScreen(name){
   $("screen-"+name).classList.add("active");
   const historyDetail = name==="historydetail";
   $("historyToolbar").hidden = !historyDetail;
+  $("resultListToolbar").hidden = name!=="resultlist";
   document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("active", b.dataset.screen===(historyDetail ? "history" : name)));
   document.body.classList.toggle("quizzing", name==="quiz");
   // 答题时标题下面写「正在练习 · 范围」，让人一眼知道在刷哪一科、哪部分（2026-10-15 用户嫌答题页顶栏太窄、看不出在刷什么）
@@ -861,8 +871,9 @@ window.addEventListener("popstate", ()=>{
     try{ history.pushState({ tikuInner: 1 }, ""); }catch(e){ backArmed = false; }
     return;
   }
-  if(isActive("screen-historydetail")){
-    showHistoryList();
+  if(isActive("screen-historydetail") || isActive("screen-resultlist")){
+    if(isActive("screen-resultlist")) showResultSummary();
+    else showHistoryList();
     try{ history.pushState({ tikuInner: 1 }, ""); }catch(e){ backArmed = false; }
     return;
   }
@@ -1768,7 +1779,6 @@ function renderQuestion(){
   questionNotes?.setQuestion(questionNoteIds.get(q.id), "第 " + (session.idx + 1) + " 题");
   selectedOpt = saved && saved.selectedOpt ? saved.selectedOpt : null;
   $("qTag").textContent = q.codeWriting ? `${q.cat} · 完整编写` : q.group ? `${q.cat} · ${q.group}` : q.cat;
-  $("prevBtn").disabled = session.idx===0;
   const textEl = $("qText"), codeEl = $("qCode"), body = $("qBody"), box = $("answerBox");
   box.className = "answer-box"; box.innerHTML = ""; box._toggle = null;
   body.innerHTML = "";
@@ -1845,7 +1855,7 @@ function renderQuestion(){
   document.querySelectorAll("#qText .reset-size-btn").forEach(b=>{ b.onclick = ()=>{ b.previousElementSibling.style.height = ""; }; });
   $("checkBtn").textContent = q.codeWriting ? "提交代码" : q.type==="essay" ? "查看参考答案" : "提交答案";
   $("checkBtn").hidden = !!saved || showOnly;
-  updateNextBtn();
+  updateNavigationButtons();
   renderStats();
   renderMarkBar();
   saveProgress();
@@ -1872,10 +1882,14 @@ function pickOption(L){
     if(right) scheduleAutoAdvance(session.idx);
   } else keepDraft();
 }
-function updateNextBtn(){
+function updateNavigationButtons(){
   const isLast = session.idx === session.queue.length-1, b = $("nextBtn");
   b.textContent = isLast ? "已是最后一题" : "下一题";
   b.disabled = isLast;
+  $("sideNextBtn").disabled = isLast;
+  const isFirst = session.idx === 0;
+  $("prevBtn").disabled = isFirst;
+  $("sidePrevBtn").disabled = isFirst;
 }
 function explanationHtml(q){
   return q.explanation ? `<div class="source-explanation"><b>答案解析：</b>${esc(q.explanation)}</div>` : "";
@@ -1994,13 +2008,32 @@ function recordAnswer(q, record){
     toast("这题答错，保存练习时会改回「不会」", 2600);
   }
   $("checkBtn").hidden = true;
-  updateNextBtn();
+  updateNavigationButtons();
   renderStats();
   saveProgress();
 }
 $("checkBtn").onclick = submitAnswer;
 $("prevBtn").onclick = ()=>{ if(session.idx>0){ keepDraft(); session.idx--; renderQuestion(); } };
 $("nextBtn").onclick = ()=>{ if(session.idx < session.queue.length-1){ keepDraft(); session.idx++; renderQuestion(); } };
+// 宽屏留白只响应鼠标轻点，仍由题内按钮保存草稿并切换。
+for(const [side, inline] of [["sidePrevBtn", "prevBtn"], ["sideNextBtn", "nextBtn"]]){
+  const button = $(side);
+  let press = null;
+  button.addEventListener("pointerdown", event => {
+    press = event.pointerType === "mouse" && event.button === 0 ? [event.clientX, event.clientY] : null;
+  });
+  button.addEventListener("pointermove", event => {
+    if(press && Math.hypot(event.clientX - press[0], event.clientY - press[1]) > 6) press = null;
+  });
+  button.addEventListener("pointerleave", () => { press = null; });
+  button.addEventListener("pointercancel", () => { press = null; });
+  button.addEventListener("mousedown", event => event.preventDefault());
+  button.addEventListener("click", event => {
+    const activate = press || event.detail === 0;
+    press = null;
+    if(activate) $(inline).click();
+  });
+}
 $("quitQuizBtn").onclick = async ()=>{
   const s = sessionStats(), left = s.total - s.answered;
   keepDraft();
@@ -2149,13 +2182,23 @@ $("retryWrongBtn").onclick = ()=>{
 };
 $("backHomeBtn").onclick = ()=>{ renderCatList(); showScreen("home"); };
 
-function renderResultList(wantCorrect){
-  $("resultListTitle").textContent = wantCorrect ? "答对的题目" : "答错的题目";
-  const items = [];
-  session.queue.forEach((q,i)=>{ const a = session.answers[i]; if(a && a.allCorrect===wantCorrect) items.push({q,a}); });
-  const body = $("resultListBody");
-  if(!items.length){ body.innerHTML = `<div class="empty">没有符合条件的题目</div>`; return; }
-  body.innerHTML = items.map(({q,a})=>reviewItem(q,a)).join("");
+function answerStatus(answer){
+  if(!answer) return "unanswered";
+  return answer.allCorrect ? "correct" : "wrong";
+}
+const resultLabels = {answered:"已答",unanswered:"未答",correct:"答对",wrong:"答错"};
+function renderResultList(filter){
+  $("resultListTitle").textContent = resultLabels[filter] + "的题目";
+  const rows = [];
+  const showNumber = filter==="answered" || filter==="unanswered";
+  session.queue.forEach((q, i)=>{
+    const answer = session.answers[i];
+    const status = answerStatus(answer);
+    if(filter==="answered" ? !answer : filter!==status) return;
+    const label = showNumber ? `第 ${i+1} 题 <span class="${status}">${resultLabels[status]}</span>` : "";
+    rows.push(reviewItem(q, answer, label));
+  });
+  $("resultListBody").innerHTML = rows.join("") || '<div class="empty">没有符合条件的题目</div>';
 }
 function reviewItem(q,a,label=""){
   const header = label ? `<p class="history-question-status">${label}</p>` : "";
@@ -2189,9 +2232,23 @@ function reviewItem(q,a,label=""){
       <div class="correct-ans-line">${q.vocab?"参考译文":q.type==="essay"?"参考答案":"正确答案"}：${q.type!=="blank" || q.vocab ? esc(ansText(q)) : ansLineHtml(q)}</div>${near}${explanationHtml(q)}
     </div>`;
 }
-$("resCorrectBox").onclick = ()=>{ renderResultList(true); showScreen("resultlist"); };
-$("resWrongBox").onclick = ()=>{ renderResultList(false); showScreen("resultlist"); };
-$("resultListBackBtn").onclick = ()=>showScreen("result");
+let resultFilterButton;
+for(const button of $("screen-result").querySelectorAll("[data-result-filter]")){
+  button.onclick = ()=>{
+    resultFilterButton = button;
+    renderResultList(button.dataset.resultFilter);
+    showScreen("resultlist");
+    window.scrollTo(0,0);
+    $("resultListTitle").focus({preventScroll:true});
+  };
+}
+function showResultSummary(){
+  showScreen("result");
+  window.scrollTo(0,0);
+  resultFilterButton?.focus({preventScroll:true});
+}
+$("resultListTopBackBtn").onclick = showResultSummary;
+$("resultListBackBtn").onclick = showResultSummary;
 
 /* ===================== 错题本 ===================== */
 let wbFilter = "";   // 只看某一章的错题；空 = 全部
@@ -2271,7 +2328,6 @@ function historyStats(h){
 }
 let openedHistoryDate, historyFilter = "all", historyVisible = 30, historyQuestionsByKey;
 let historyListScroll = 0;
-const historyResultLabels = {correct:"答对",wrong:"答错",unanswered:"未答"};
 function renderHistory(){
   const list = $("historyList");
   if(!historyList.length){ list.innerHTML = `<div class="empty">还没有练习记录，快去开始第一次练习吧～</div>`; return; }
@@ -2312,26 +2368,26 @@ function renderHistoryDetail(){
   const counts = {all:s.total,correct:s.correct,wrong:s.wrong,unanswered:s.unanswered};
   for(const button of $("historyFilters").querySelectorAll("button")){
     const type = button.dataset.filter;
-    button.textContent = (historyResultLabels[type] || "全部") + " " + counts[type];
+    button.textContent = (resultLabels[type] || "全部") + " " + counts[type];
     button.setAttribute("aria-pressed", String(type===historyFilter));
   }
   const rows = [], practicePool = [];
   let matching = 0;
   refs.forEach((ref,i)=>{
     const a = readHistoryAnswer(h.detail.answers[i]);
-    const type = !a ? "unanswered" : a.allCorrect ? "correct" : "wrong";
+    const type = answerStatus(a);
     if(historyFilter!=="all" && historyFilter!==type) return;
     const q = historyQuestionsByKey.get(ref);
     if(q && historyFilter!=="all") practicePool.push(q);
     if(++matching<=historyVisible){
-      const label = `第 ${i+1} 题 <span class="${type}">${historyResultLabels[type]}</span>`;
+      const label = `第 ${i+1} 题 <span class="${type}">${resultLabels[type]}</span>`;
       rows.push(reviewItem(q,a,label));
     }
   });
   $("historyQuestions").innerHTML = rows.join("") || '<div class="empty">没有符合条件的题目</div>';
   $("historyMore").hidden = matching<=historyVisible;
   if(practicePool.length){
-    const scope = `${h.scope || "练习记录"}（${historyResultLabels[historyFilter]}复练）`;
+    const scope = `${h.scope || "练习记录"}（${resultLabels[historyFilter]}复练）`;
     practiceButton.textContent = practicePool.length===matching ? "练这组题" : `练 ${practicePool.length} 道可复练题`;
     practiceButton.hidden = false;
     practiceButton.onclick = ()=>{
