@@ -54,11 +54,11 @@ async function runResultReview(c, base, ok) {
     return {answered,title,counts,focus,unreadState,unansweredCount:unanswered.length,sticky,browserBack,older,
       readOnly:answers===JSON.stringify(session.answers) && storage===JSON.stringify(localStorage)};
   })()`);
-  ok(outcome.counts.join(',') === '339,2,337,1,1' && outcome.title === '已答的题目'
+  ok(outcome.counts.join(',') === '345,2,343,1,1' && outcome.title === '已答的题目'
     && outcome.answered.map(row => row.label).join('|') === '第 1 题 答对|第 2 题 答错'
     && outcome.answered.every(row => row.answer?.startsWith('你的答案：')),
     '本次结果：已答按本轮题序列出答对和答错，并显示原作答', outcome.answered);
-  ok(outcome.unansweredCount === 337 && outcome.unreadState && outcome.readOnly,
+  ok(outcome.unansweredCount === 343 && outcome.unreadState && outcome.readOnly,
     '本次结果：未答包含未提交的题，保留原题号和参考答案，查看无写入');
   ok(outcome.focus && outcome.sticky && outcome.browserBack,
     '本次结果：长列表吸顶返回、焦点恢复和浏览器返回');

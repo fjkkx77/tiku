@@ -90,16 +90,17 @@ function serve() {
       const randomGrouped = Q.session.queue.every((q,i)=>q.group===expected[i].group) && new Set(Q.session.queue).size===expected.length;
       return {byGroup, randomGrouped, groups:groups.map(el=>el.textContent), hiddenBefore, preview, saved, record};
     })()`);
-    ok(r.byGroup && r.randomGrouped && r.groups.join('|') === '一、单选题（109题）|二、判断题（100题）|三、填空题（80题）|四、简答题（50题）' &&
+    ok(r.byGroup && r.randomGrouped && r.groups.join('|') === '一、单选题（109题）|二、判断题（100题）|三、填空题（80题）|四、简答题（56题）' &&
       r.hiddenBefore && r.preview && r.saved && !r.record.allCorrect && r.record.userInputs[0] === '第一点\n第二点',
       'AIGC：顺序与随机练习按单选、判断、填空、简答分组，简答参考与作答可回读', r);
     await c.ev(`(()=>{const q=QUESTIONS[0];localStorage.setItem('aigcquiz_progs',JSON.stringify({'旧版练习':{
-      ids:QUESTIONS.map(q=>q.id),fps:QUESTIONS.map(__quiz.fp),answers:[{allCorrect:true,selectedOpt:q.correct}],idx:0,scopeLabel:'旧版练习',sid:'legacy-aigc',savedAt:1
+      ids:QUESTIONS.slice(0,339).map(q=>q.id),fps:QUESTIONS.slice(0,339).map(__quiz.fp),answers:[{allCorrect:true,selectedOpt:q.correct}],idx:0,scopeLabel:'旧版练习',sid:'legacy-aigc',savedAt:1
     }}));return q.text;})()`);
     await c.goto(BASE+'aigc/');
     r = await c.ev(`(()=>{document.querySelector('[data-slot="旧版练习"] .resume-continue').click();const session=__quiz.session;
-      return {oldOrder:session.queue.every((q,i)=>q===QUESTIONS[i]),idx:session.idx,answer:session.answers[0]?.allCorrect};})()`);
+      return {oldOrder:session.queue.length===339 && session.queue.every((q,i)=>q===QUESTIONS[i]),idx:session.idx,answer:session.answers[0]?.allCorrect};})()`);
     ok(r.oldOrder && r.idx === 0 && r.answer, 'AIGC：旧练习按原顺序继续，已答状态仍对应原题', r);
+    await require('./aigc-essays.cjs').checkAigcEssays(c, BASE, ok);
     await fresh('computer-graphics/');
     r = await c.ev(`(async()=>{ ${start}
       document.getElementById("overviewLink").click();
