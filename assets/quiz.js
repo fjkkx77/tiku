@@ -202,10 +202,10 @@ document.body.insertAdjacentHTML("afterbegin", `
       <div class="key-hint">键盘：A–D 或 1–4 选选项 · 回车 提交 / 下一题 · ← → 切题</div>
       </div>
       <div class="quiz-gutter quiz-gutter-left">
-        <button type="button" id="sidePrevBtn" tabindex="-1" aria-label="上一题" disabled><span>← 上一题</span></button>
+        <button type="button" id="sidePrevBtn" tabindex="-1" aria-label="上一题" disabled><span class="quiz-gutter-arrow" aria-hidden="true"></span></button>
       </div>
       <div class="quiz-gutter quiz-gutter-right">
-        <button type="button" id="sideNextBtn" tabindex="-1" aria-label="下一题" disabled><span>下一题 →</span></button>
+        <button type="button" id="sideNextBtn" tabindex="-1" aria-label="下一题" disabled><span class="quiz-gutter-arrow" aria-hidden="true"></span></button>
       </div>
     </section>
 

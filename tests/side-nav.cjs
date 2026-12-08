@@ -16,6 +16,19 @@ async function runSideNav(c, base, ok) {
   }
   const hit = (x, y) => c.ev(`document.elementFromPoint(${x}, ${y})?.closest('button')?.id ?? ''`);
   const idx = () => c.ev('__quiz.session.idx');
+  const arrow = id => c.ev('(' + (id => {
+    const button = document.getElementById(id);
+    const hint = button.querySelector('span');
+    const style = getComputedStyle(hint);
+    const graphic = getComputedStyle(hint, '::before');
+    const {x, y, width, height} = hint.getBoundingClientRect();
+    return {
+      visible: style.visibility === 'visible' && style.opacity === '1' && width > 0,
+      circular: style.borderRadius === '50%' && width === height,
+      arrowDrawn: graphic.content !== 'none' && graphic.transform !== 'none',
+      x: x + width / 2, y: y + height / 2,
+    };
+  }).toString() + ')(' + JSON.stringify(id) + ')');
 
   try {
     await viewport(1280);
@@ -26,9 +39,13 @@ async function runSideNav(c, base, ok) {
     await c.ev('document.getElementById("startBtn").click()');
     ok(await hit(24, 400) !== 'sidePrevBtn' && await hit(1240, 400) === 'sideNextBtn',
       '桌面切题：第一题只有右侧可用');
+    await mouse('mouseMoved', 640, 100);
+    const nextArrow = await arrow('sideNextBtn');
+    ok(nextArrow.visible && nextArrow.circular && nextArrow.arrowDrawn,
+      '桌面切题：鼠标没有悬停时，下一题圆形箭头已可见', nextArrow);
     await mouse('mouseMoved', 1240, 400);
-    ok(await c.ev('getComputedStyle(document.querySelector("#sideNextBtn span")).visibility === "visible"'),
-      '桌面切题：鼠标在右侧时显示提示');
+    ok(await c.ev('getComputedStyle(document.getElementById("sideNextBtn")).backgroundColor === "rgba(0, 0, 0, 0)"'),
+      '桌面切题：悬停反馈不染色整片留白');
     await c.ev('document.getElementById("modeToggleBtn").click(); __quiz.pickOption("A")');
     await click(1259, 40);
     ok(await idx() === 1, '桌面切题：右侧靠近顶角可进入下一题');
@@ -36,7 +53,11 @@ async function runSideNav(c, base, ok) {
     ok(await c.ev('__quiz.session.idx === 0 && !!document.querySelector(".opt-row.selected[data-letter=A]") && !__quiz.session.answers[0]'),
       '桌面切题：左侧靠近底角可返回并保留草稿');
 
-    await click(1240, 400);
+    await click(nextArrow.x, nextArrow.y);
+    await mouse('mouseMoved', 640, 100);
+    const prevArrow = await arrow('sidePrevBtn');
+    ok(await idx() === 1 && prevArrow.visible && prevArrow.circular && prevArrow.arrowDrawn,
+      '桌面切题：点圆形箭头后切题，上一题箭头立即可见', prevArrow);
     await mouse('mousePressed', 1240, 400, 'left', 1);
     await mouse('mouseMoved', 1180, 450, 'none', 1);
     await mouse('mouseReleased', 1180, 450, 'left');
