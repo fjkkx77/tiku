@@ -39,6 +39,25 @@ const CAS_SCRIPT = [
   "return {1, v + 1}"
 ].join("\n");
 
+// SyncClient 1.3.0：未携带完整快照标记的旧客户端始终读取原格式。
+// 保持同一个 Redis 请求。仅比较既有 JSON 的固定前缀，其他格式退回完整读取。
+const READ_IF_CHANGED = [
+  "local v = redis.call('GET', KEYS[1])",
+  "if not v then return false end",
+  "local a,b = string.match(v, '^{\"version\":(%d+),\"updatedAt\":(%d+),')",
+  "if a == ARGV[1] and b == ARGV[2] then return 'same' end",
+  "return v"
+].join('\n');
+async function readSnapshot(run, key, known) {
+  const tag = typeof known === 'string' && /^([1-9]\d{0,15})-([1-9]\d{0,15})$/.exec(known);
+  const val = await run(tag ? ['EVAL', READ_IF_CHANGED, '1', key, tag[1], tag[2]] : ['GET', key]);
+  if (tag && val === 'same') {
+    return { unchanged: true, version: Number(tag[1]), updatedAt: Number(tag[2]) };
+  }
+  if (val !== null && (typeof val !== 'string' || !val)) throw new Error('云端读取异常');
+  return { val };
+}
+
 module.exports = async (req, res) => {
   try{
     cors(req, res);
@@ -54,11 +73,15 @@ module.exports = async (req, res) => {
       const code = cleanCode(raw);
       if(!code) return send(res, 400, { ok: false, error: "同步码只能是 8~64 位的字母、数字、- 或 _" });
 
-      const val = await redis(["GET", keyOf(code)]);
+      const result = await readSnapshot(redis, keyOf(code), req.query.known);
+      if (result.unchanged) return send(res, 200, { ok: true, ...result });
+      const val = result.val;
       if(!val) return send(res, 200, { ok: true, version: 0, doc: { items: [] }, empty: true });
 
       let parsed;
-      try{ parsed = JSON.parse(val); }
+      try{ parsed = JSON.parse(val);
+        if (!Number.isSafeInteger(parsed.version) || !Array.isArray(parsed.items)) throw new Error('invalid');
+      }
       catch(e){ return send(res, 500, { ok: false, error: "服务端数据损坏" }); }
       return send(res, 200, {
         ok: true,

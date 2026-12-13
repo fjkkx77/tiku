@@ -38,6 +38,9 @@ const redis = http.createServer(async (req, res) => {
     if (current.op === sixth) result = [1, previous];
     else if (current.version !== Number(fifth)) result = [0, previous];
     else { group.set(fourth, seventh); notes.set(third, group); result = [1, seventh]; }
+  } else if (command === "EVAL" && first.includes("return 'same'")) {
+    const str = regular.get(third) || null, cur = JSON.parse(str);
+    result = cur && String(cur.version) === fourth && String(cur.updatedAt) === fifth ? "same" : str;
   } else if (command === "EVAL") {
     const previous = regular.get(third) || "";
     const version = previous ? JSON.parse(previous).version : 0;

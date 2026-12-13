@@ -1,4 +1,4 @@
-/* 多设备同步 · 调度层（sync-client.js）  v1.2.0
+/* 多设备同步 · 调度层（sync-client.js）  v1.3.0
    ─────────────────────────────────────────────────────────────
    什么时候同步、和服务端怎么说话、同步码存哪、状态是什么——都在这一层。
    合并算法不在这儿，在 sync-core.js（这一层只调用它的 syncOnce）。界面不在这儿，在 sync-panel.js。
@@ -20,7 +20,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '1.2.0';
+  const VERSION = '1.3.0';
   const CODE_RE = /^[A-Za-z0-9\-_]{8,64}$/;
 
   /* 同步码默认存在自己的 localStorage 键里（和出处一样：{on, code, at}）。
@@ -73,7 +73,7 @@
     /* state：off | syncing | ok | error | offline | unsupported */
     const st = { state: 'off', error: '', at: +prefs.get('at') || 0, version: 0, configured: null };
     const subs = [];
-    let busy = false, again = false, timer = 0, running = null, started = false;
+    let busy = false, again = false, timer = 0, running = null, started = false, generation = 0;
     /* 有没有还没传上去的本机改动——页面被切走时只在有的时候才冲，免得每次锁屏都白发一趟 */
     let pending = false;
     /* 这一轮同步的上传发出去了没有（还在「读云端」那段时是 false）——flush() 看它决定要不要自己冲（v1.2.0 第二轮） */
@@ -120,12 +120,34 @@
       return Promise.race([stop, work]).then(v => { done(); return v; }, e => { done(); throw e; });
     }
 
+    // 只复用同一实例、同一同步码和分区的完整云端快照。不能引用会被本机原地修改的对象。
+    let snapshot = null;
+    function validVersion(j) { return Number.isSafeInteger(j.version) && j.version >= 0; }
+    function readList(j) {
+      if (!validVersion(j) || !j.doc || !Array.isArray(j.doc[o.field])) throw new Error('云端数据不完整，已暂停本次同步');
+      return j.doc[o.field];
+    }
     async function pull() {
-      const { status, j } = await call(o.api + '?code=' + encodeURIComponent(code()) + spaceQ() + '&_=' + Date.now(), { cache: 'no-store' });
-      if (status === 404) throw new Unsupported('当前地址不支持同步');   // 比如直接打开的静态页，没有 /api
-      if (status !== 200 || !j || !j.ok) throw new Error((j && j.error) || ('读取失败 ' + status));
+      const id = code(), epoch = generation;
+      const prev = snapshot && snapshot.id === id ? snapshot : null;
+      const hint = prev ? '&known=' + prev.version + '-' + prev.updatedAt : '';
+      const { status, j } = await call(o.api + '?code=' + encodeURIComponent(id) + spaceQ() + hint + '&_=' + Date.now(), { cache: 'no-store' });
+      if (epoch !== generation || id !== code()) throw new Kicked('配对已更换');
+      if (status === 404) throw new Unsupported('当前地址不支持同步');
+      if (status !== 200 || !j || j.ok !== true) throw new Error((j && j.error) || ('读取失败 ' + status));
       checkSpace(j);
-      return { version: j.version, items: (j.doc && j.doc[o.field]) || [] };
+      if (j.unchanged === true) {
+        if (!prev || j.version !== prev.version || j.updatedAt !== prev.updatedAt || j.doc || j.empty) {
+          snapshot = null;
+          throw new Error('版本核对失败，将重新读取');
+        }
+        // 仍交给原合并算法处理离线改动、墓碑和失败重试。
+        return { version: prev.version, items: JSON.parse(prev.text) };
+      }
+      const items = readList(j);
+      snapshot = !j.noReuse && j.version > 0 && Number.isSafeInteger(j.updatedAt) && j.updatedAt > 0
+        ? { id, version: j.version, updatedAt: j.updatedAt, text: JSON.stringify(items) } : null;
+      return { version: j.version, items };
     }
 
     async function push(items, base) {
@@ -147,8 +169,10 @@
       const { status, j } = await call(o.api, init, o.timeout + Math.ceil(bytes / 4096) * 1000,
         init.keepalive ? () => { kaBytes -= bytes; } : null);
       if (j) checkSpace(j);
-      if (status === 409 && j) return { conflict: true, version: j.version, items: (j.doc && j.doc[o.field]) || [] };
+      if (status === 409 && j) return { conflict: true, version: j.version, items: readList(j) };
       if (status !== 200 || !j || !j.ok) throw new Error((j && j.error) || ('上传失败 ' + status));
+      if (!validVersion(j) || j.version !== base + 1) throw new Error('云端未确认上传版本');
+      // 服务端可能会整理写入内容，首次回读仍以云端为准。
       return { version: j.version };
     }
 
@@ -168,8 +192,13 @@
             pending = false;          // 这一轮会把此刻本机的全部改动带上去；这期间再改的会把它重新置上
             pushStarted = false;
             try {
-              const res = await Core.syncOnce({ dropDemo: o.dropDemo, getLocal: o.getLocal, setLocal: o.setLocal, pull,
-                push: (items, base) => { pushStarted = true; return push(items, base); } });
+              const epoch = generation;
+              const check = () => { if (!active() || epoch !== generation) throw new Kicked('同步已停止'); };
+              const res = await Core.syncOnce({ dropDemo: o.dropDemo, getLocal: o.getLocal,
+                setLocal: items => { check(); o.setLocal(items); },
+                pull: async () => { const value = await pull(); check(); return value; },
+                push: (items, base) => { check(); pushStarted = true; return push(items, base); } });
+              check();
               st.version = res.version;
             } catch (e) {
               if (!(e instanceof Kicked)) throw e;
@@ -181,6 +210,7 @@
           st.at = Date.now(); prefs.set('at', st.at);
           setState('ok');
         } catch (e) {
+          if (!active()) { setState('off'); return; }
           pending = true;             // 没传上去，下次切走时还要冲
           if (e instanceof Unsupported) setState('unsupported', e.message);
           else setState('error', String(e && e.message || e));
@@ -225,13 +255,15 @@
       /* 冲刷这一趟也算「正在同步」：不然页面切走又马上切回来时，syncNow 会跟它并发，
          晚回来的冲刷结果把版本号改回旧的、半路就显示「已同步」（v1.1.1 修） */
       busy = true; pending = false; pushStarted = true;   // 这一趟本身就是上传：再切走一次别重复冲
+      const epoch = generation;
       running = push(localForPush(), st.version).then(res => {
+        if (epoch !== generation) return;
         if (res && res.conflict) { pending = true; return; }
         st.version = res.version; st.at = Date.now(); prefs.set('at', st.at);
         if (active() && !again) setState('ok');
-      }).catch(() => { pending = true; }).then(() => {
+      }).catch(() => { if (epoch === generation) pending = true; }).then(() => {
         busy = false;
-        if (again) { again = false; syncNow(); }   // 冲刷期间又叫过同步（比如切回来了）：接着跑一趟完整的
+        if (again) { again = false; return syncNow(); }   // 调用方必须等待后续完整同步，不能提前结束刷新
       });
     }
 
@@ -239,6 +271,8 @@
     function enable(c) {
       c = String(c || '').trim();
       if (!CODE_RE.test(c)) return '同步码要 8~64 位，只能用字母、数字、- 和 _';
+      generation++; snapshot = null;
+      live.forEach(k => k());
       if (c !== code()) { st.at = 0; prefs.set('at', 0); }
       prefs.set('code', c); prefs.set('on', true);
       st.version = 0;
@@ -248,16 +282,17 @@
     /** 关闭同步：本机数据和同步码都留着，只是不再互通 */
     function disable() {
       prefs.set('on', false);
+      generation++; snapshot = null; again = false;
       clearTimeout(timer); pending = false;
+      live.forEach(k => k());
       setState('off');
     }
 
     /** 不带同步码 GET 一次：探测这个部署有没有配好存储 */
     async function probe() {
       try {
-        const r = await o.fetch(o.api + '?_=' + Date.now(), { cache: 'no-store' });
-        const j = await r.json();
-        st.configured = !!(j && j.ok && j.configured);
+        const { status, j } = await call(o.api + '?_=' + Date.now(), { cache: 'no-store' });
+        st.configured = !!(status === 200 && j && j.ok && j.configured);
       } catch (e) { st.configured = false; }
       emit();
       return st.configured;
@@ -270,8 +305,8 @@
         if (document.visibilityState === 'hidden') flush(); else refresh();   // 回来了：锁屏前那趟多半早断了，叫停重来
       });
       root.addEventListener('pagehide', flush);
-      root.addEventListener('focus', () => syncNow());
-      root.addEventListener('online', () => syncNow());
+      root.addEventListener('focus', () => { if (!busy || pending) syncNow(); });
+      root.addEventListener('online', () => refresh());
       root.addEventListener('offline', () => { if (active()) setState('offline'); });
       setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, o.interval);
       if (active()) { setState('syncing'); syncNow(); }
