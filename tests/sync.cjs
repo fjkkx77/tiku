@@ -14,8 +14,8 @@ function fakeRedis() {
       const cmd = JSON.parse(b || '[]'); let result = null;
       if (cmd[0] === 'GET') result = store.has(cmd[1]) ? store.get(cmd[1]) : null;
       else if (cmd[0] === 'EVAL' && cmd.length === 6) {
-        const str = store.get(cmd[3]) || null, cur = JSON.parse(str);
-        result = cur && String(cur.version) === cmd[4] && String(cur.updatedAt) === cmd[5] ? 'same' : str;
+        const str = store.get(cmd[3]) ?? null, tag = str && /^\{"version":(\d+),"updatedAt":(\d+),/.exec(str);
+        result = tag && tag[1] === cmd[4] && tag[2] === cmd[5] ? 'same' : str;
       } else if (cmd[0] === 'EVAL') {
         const key = cmd[3], base = Number(cmd[4]), cur = store.has(key) ? store.get(key) : null;
         const m = cur && /^\{"version":(\d+)/.exec(cur), v = m ? Number(m[1]) : 0;

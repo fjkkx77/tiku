@@ -1,4 +1,4 @@
-/* 多设备同步 · 调度层（sync-client.js）  v1.3.0
+/* 多设备同步 · 调度层（sync-client.js）  v1.3.1
    ─────────────────────────────────────────────────────────────
    什么时候同步、和服务端怎么说话、同步码存哪、状态是什么——都在这一层。
    合并算法不在这儿，在 sync-core.js（这一层只调用它的 syncOnce）。界面不在这儿，在 sync-panel.js。
@@ -20,7 +20,7 @@
 (function (root) {
   'use strict';
 
-  const VERSION = '1.3.0';
+  const VERSION = '1.3.1';
   const CODE_RE = /^[A-Za-z0-9\-_]{8,64}$/;
 
   /* 同步码默认存在自己的 localStorage 键里（和出处一样：{on, code, at}）。
@@ -88,7 +88,7 @@
 
     const spaceQ = () => o.space ? '&space=' + encodeURIComponent(o.space) : '';
     /* 旧服务端会**静默忽略**不认识的 space、把默认那份还回来——不核对就会把分区数据写进主数据（配方 §5 第 5 条，变异测试实测过） */
-    const checkSpace = j => { if (o.space && j && j.space !== o.space) throw new Error('服务端不认识这份数据的分区'); };
+    const checkSpace = j => { if (j && (j.space || '') !== o.space) throw new Error('服务端不认识这份数据的分区'); };
 
     async function readJSON(r) { try { return await r.json(); } catch (e) { return null; } }
 
@@ -127,10 +127,18 @@
       if (!validVersion(j) || !j.doc || !Array.isArray(j.doc[o.field])) throw new Error('云端数据不完整，已暂停本次同步');
       return j.doc[o.field];
     }
+    // 有延迟清理的站点还要把最早到期时间送回服务端，由服务端时钟决定是否重读。
+    // 老服务端只有 noReuse 标志时，继续按原约定完整读取。
+    function remember(id, j, text) {
+      const until = j.reuseUntil;
+      const timed = Number.isSafeInteger(until) && until > 0;
+      snapshot = (!j.noReuse || timed) && j.version > 0 && Number.isSafeInteger(j.updatedAt) && j.updatedAt > 0
+        ? { id, version: j.version, updatedAt: j.updatedAt, text, until: timed ? until : 0 } : null;
+    }
     async function pull() {
       const id = code(), epoch = generation;
       const prev = snapshot && snapshot.id === id ? snapshot : null;
-      const hint = prev ? '&known=' + prev.version + '-' + prev.updatedAt : '';
+      const hint = prev ? '&known=' + prev.version + '-' + prev.updatedAt + (prev.until ? '&until=' + prev.until : '') : '';
       const { status, j } = await call(o.api + '?code=' + encodeURIComponent(id) + spaceQ() + hint + '&_=' + Date.now(), { cache: 'no-store' });
       if (epoch !== generation || id !== code()) throw new Kicked('配对已更换');
       if (status === 404) throw new Unsupported('当前地址不支持同步');
@@ -145,12 +153,12 @@
         return { version: prev.version, items: JSON.parse(prev.text) };
       }
       const items = readList(j);
-      snapshot = !j.noReuse && j.version > 0 && Number.isSafeInteger(j.updatedAt) && j.updatedAt > 0
-        ? { id, version: j.version, updatedAt: j.updatedAt, text: JSON.stringify(items) } : null;
+      remember(id, j, JSON.stringify(items));
       return { version: j.version, items };
     }
 
     async function push(items, base) {
+      const epoch = generation;
       const doc = {}; doc[o.field] = items;
       const payload = { code: code(), baseVersion: base, doc };
       if (o.space) payload.space = o.space;
@@ -168,11 +176,17 @@
       if (kaBytes + bytes < 60000) { init.keepalive = true; kaBytes += bytes; }
       const { status, j } = await call(o.api, init, o.timeout + Math.ceil(bytes / 4096) * 1000,
         init.keepalive ? () => { kaBytes -= bytes; } : null);
+      if (epoch !== generation || !active() || payload.code !== code()) throw new Kicked('配对已更换');
       if (j) checkSpace(j);
       if (status === 409 && j) return { conflict: true, version: j.version, items: readList(j) };
       if (status !== 200 || !j || !j.ok) throw new Error((j && j.error) || ('上传失败 ' + status));
       if (!validVersion(j) || j.version !== base + 1) throw new Error('云端未确认上传版本');
-      // 服务端可能会整理写入内容，首次回读仍以云端为准。
+      // 以实际发送时的正文为准，不能借用上传期间可能被原地改动的本机对象。
+      // 旧服务端、整理过的条目或缺少确认时，下一轮按原逻辑回读。
+      if (!snapshot || snapshot.version <= j.version) {
+        if (j.storedAsSent === true) remember(payload.code, j, JSON.stringify(JSON.parse(body).doc[o.field]));
+        else snapshot = null;
+      }
       return { version: j.version };
     }
 
@@ -192,8 +206,8 @@
             pending = false;          // 这一轮会把此刻本机的全部改动带上去；这期间再改的会把它重新置上
             pushStarted = false;
             try {
-              const epoch = generation;
-              const check = () => { if (!active() || epoch !== generation) throw new Kicked('同步已停止'); };
+              const epoch = generation, id = code();
+              const check = () => { if (!active() || epoch !== generation || id !== code()) throw new Kicked('同步已停止'); };
               const res = await Core.syncOnce({ dropDemo: o.dropDemo, getLocal: o.getLocal,
                 setLocal: items => { check(); o.setLocal(items); },
                 pull: async () => { const value = await pull(); check(); return value; },
@@ -203,7 +217,7 @@
             } catch (e) {
               if (!(e instanceof Kicked)) throw e;
               // 被 refresh() 叫停：这一轮作废（可能没传完），马上重来、不报错——同步已经被关掉的话就不重来（审查指出）
-              again = active(); if (again) pending = true;
+              again = active(); if (again && roundHadChanges) pending = true;
             }
           } while (again);
           if (!active()) { setState('off'); return; }   // 同步半路被关掉了，别再显示「已同步」
@@ -271,7 +285,13 @@
     function enable(c) {
       c = String(c || '').trim();
       if (!CODE_RE.test(c)) return '同步码要 8~64 位，只能用字母、数字、- 和 _';
-      generation++; snapshot = null;
+      // 本机已有的记录可能刚由旧空间落地，不能未经确认带入另一个同步码。
+      if (code() && c !== code() && typeof root.confirm === 'function' &&
+          !root.confirm('更换同步码会把本机已有记录（包括原同步码同步下来的内容）与新空间合并。\n新同步码的持有人将能查看和修改这些记录。确认更换并合并吗？')) {
+        return '已取消更换，原同步设置保持不变';
+      }
+      generation++; snapshot = null; pending = false; roundHadChanges = false;
+      clearTimeout(timer);
       live.forEach(k => k());
       if (c !== code()) { st.at = 0; prefs.set('at', 0); }
       prefs.set('code', c); prefs.set('on', true);
@@ -282,7 +302,7 @@
     /** 关闭同步：本机数据和同步码都留着，只是不再互通 */
     function disable() {
       prefs.set('on', false);
-      generation++; snapshot = null; again = false;
+      generation++; snapshot = null; again = false; roundHadChanges = false;
       clearTimeout(timer); pending = false;
       live.forEach(k => k());
       setState('off');

@@ -196,6 +196,10 @@
     }
 
     function preview(src, focusTarget) {
+      // A save or sync can rebuild the note while the viewer is open.
+      const owner = opened, noteId = activeId;
+      const thumbnails = () => [...body.querySelectorAll(":scope > .image > .question-note-thumbnail")];
+      const position = thumbnails().indexOf(focusTarget);
       if (zoomer) zoomer.open(src, "笔记图片");
       else {
         picture.src = src;
@@ -205,9 +209,11 @@
       zoom.addEventListener("close", () => {
         if (zoom.open) return;
         picture.removeAttribute("src");
-        if (focusTarget.isConnected && panel.open &&
-            (document.activeElement === document.body || zoom.contains(document.activeElement))) {
-          focusTarget.focus({ preventScroll: true });
+        if (!panel.open || opened !== owner || activeId !== noteId) return;
+        if (document.activeElement !== document.body && !zoom.contains(document.activeElement)) return;
+        const target = focusTarget.isConnected ? focusTarget : thumbnails()[position];
+        if (target?.querySelector("img")?.getAttribute("src") === src) {
+          target.focus({ preventScroll: true });
         }
       }, { once: true });
     }

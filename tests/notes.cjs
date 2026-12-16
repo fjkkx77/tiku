@@ -39,11 +39,11 @@ const redis = http.createServer(async (req, res) => {
     else if (current.version !== Number(fifth)) result = [0, previous];
     else { group.set(fourth, seventh); notes.set(third, group); result = [1, seventh]; }
   } else if (command === "EVAL" && first.includes("return 'same'")) {
-    const str = regular.get(third) || null, cur = JSON.parse(str);
-    result = cur && String(cur.version) === fourth && String(cur.updatedAt) === fifth ? "same" : str;
+    const str = regular.get(third) ?? null, tag = str && /^\{"version":(\d+),"updatedAt":(\d+),/.exec(str);
+    result = tag && tag[1] === fourth && tag[2] === fifth ? "same" : str;
   } else if (command === "EVAL") {
     const previous = regular.get(third) || "";
-    const version = previous ? JSON.parse(previous).version : 0;
+    const version = Number((/^\{"version":(\d+)/.exec(previous) || [])[1] || 0);
     if (version !== Number(fourth)) result = [0, version, previous];
     else { regular.set(third, fifth); result = [1, version + 1]; }
   }
@@ -423,11 +423,29 @@ async function main() {
       field.getBoundingClientRect().height <= ${singleLine * 2.1} &&
       getComputedStyle(field).borderTopWidth === '0px')`), "text around an image stays compact and borderless");
     checks += 2;
+    // Hold completion until the editor thumbnail has opened. Saving replaces it with a read-only thumbnail.
+    await desktop.ev(`(() => {
+      const save = window.TikuNotes.save;
+      window.TikuNotes.save = async (...args) => {
+        window.TikuNotes.save = save;
+        const saved = await save(...args);
+        await new Promise(resolve => { window.finishNoteSave = resolve; });
+        return saved;
+      };
+    })()`);
     await click(desktop, action);
+    await until(desktop, "typeof window.finishNoteSave === 'function'", "save pending in the editor");
+    await click(desktop, sheet + " .question-note-thumbnail");
+    await until(desktop, "document.querySelector('#zoom')?.open", "preview during save");
+    await desktop.ev("window.finishNoteSave()");
+    await until(desktop, `!${body}.querySelector('textarea') && document.querySelector('${action}').textContent === '编辑'`, "saving replaces the editor while previewing");
     await until(desktop, `${body}.querySelector('.question-note-content > .text:first-child')?.textContent.startsWith('第一段') &&
       ${body}.querySelector('.question-note-content > .image:nth-child(2)') &&
       ${body}.querySelector('.question-note-content > .text:nth-child(3)')?.textContent.startsWith('第二段')`, "save preserves mixed content order");
     await until(desktop, `${body}.scrollHeight - ${body}.clientHeight >= 64`, "short read view remains scrollable");
+    await click(desktop, ".question-note-picture button");
+    await until(desktop, "!document.querySelector('#zoom').open && document.activeElement.matches('.question-note-thumbnail')",
+      "focus returns to the replacement thumbnail after saving");
     await click(desktop, sheet + " .question-note-thumbnail");
     await until(desktop, "document.querySelector('#zoom')?.open && document.querySelector('#zoom img').naturalWidth>0", "shared viewer opens the image");
     const imagePoint = await desktop.ev(`(() => {
